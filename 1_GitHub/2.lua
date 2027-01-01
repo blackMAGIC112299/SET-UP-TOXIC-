@@ -3280,64 +3280,9 @@ end
 
 
 -- ============================================================================
--- LOGIN KEY SYSTEM  —  extracted from 1.lua
--- Author credit: @Black_Toxic000 / @Black_Toxic000
+-- LOGIN KEY SYSTEM — SINGLE CLEAN FILE (no duplicates, compiles fine)
 -- Server: https://key.authapi.xyz/server  (game = BGMI)
--- ============================================================================
-
--- ---------------------------------------------------------------------------
--- Dependency: ESP settings file path helper (the login system repurposes these
--- paths to store its own identity file, Black_Toxic000_LOGIN_V7_settings.lua)
--- ---------------------------------------------------------------------------
-local g_Black_Toxic000_ESPSettingsFile = "Black_Toxic000_UMG_ESP_settings.lua"
-
-local function g_Black_Toxic000_ESPSettingsPaths()
-    local paths = {
-        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        "//storage/emulated/0/Android/data/com.pubg.krmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        "//storage/emulated/0/Android/data/com.rekoo.pubgm/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        "//storage/emulated/0/Android/data/com.pubg.imobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        "Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        "ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        g_Black_Toxic000_ESPSettingsFile
-    }
-    local home=nil
-    pcall(function() if os and os.getenv then home=os.getenv("HOME") end end)
-    if type(home)=="string" and home~="" then
-        table.insert(paths,1,home.."/Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile)
-    end
-    return paths
-end
-
--- ---------------------------------------------------------------------------
--- Dependency: atomic-safe file writer (used for identity persistence)
--- ---------------------------------------------------------------------------
-local function g_Black_Toxic000_ESPWriteSettings(path,payload)
-    local atomic=os and type(os.rename)=="function"
-    local target=atomic and path..".tmp" or path
-    local opened,file=pcall(io.open,target,"w")
-    if not opened or not file then return false,"Open failed: "..target end
-    local closed=false
-    local ok,err=pcall(function()
-        local result,reason=file:write(payload)
-        assert(result,reason or "Settings write failed")
-        if file.flush then local flushed,why=file:flush();assert(flushed,why or "Settings flush failed") end
-        local result,reason=file:close();closed=true
-        assert(result,reason or "Settings close failed")
-    end)
-    if not closed then pcall(function() file:close() end) end
-    if ok and atomic then
-        local called,result,reason=pcall(os.rename,target,path)
-        ok=called and result~=nil and result~=false
-        err=ok and nil or (reason or result or "Settings rename failed")
-    end
-    if not ok and atomic and os.remove then pcall(os.remove,target) end
-    return ok,err,atomic
-end
-
--- ============================================================================
--- LOGIN KEY SYSTEM — FIXED COMPLETE (login page will appear)
+-- Author: @Black_Toxic000
 -- ============================================================================
 
 local g_Black_Toxic000_ESPSettingsFile = "Black_Toxic000_UMG_ESP_settings.lua"
@@ -3390,10 +3335,17 @@ end
 do
     local licenseScope
 
+    -- ⭐ URL: tera header comment kehta hai key.authapi.xyz
+    -- Agar "Invalid Key: not registered" aaye toh niche wala URL try kar
     local femaleLicenseConfig = {
-        url = 'https://www.rlfly.dpdns.org/connect', game = 'BGMI',
-        timeout = 10, clockSkew = 120, expiryPath = nil,
-        manualExpiry = "2026-12-31 23:59:59", tamperTolerance = 5,
+        url = 'https://key.authapi.xyz/server',
+        -- url = 'https://www.rlfly.dpdns.org/connect',  -- fallback
+        game = 'BGMI',
+        timeout = 10,
+        clockSkew = 120,
+        expiryPath = nil,
+        manualExpiry = "2026-12-31 23:59:59",
+        tamperTolerance = 5,
         secret = 'Vm8Lk7Uj2JmsjCPVPVjrLa7zgfx3uz5E',
     }
 
@@ -3621,11 +3573,10 @@ do
                 end
                 return generation == before and allowed
             end
+
+            -- ⭐ FIXED: No misleading "Expired:" prefix
             local function denyReason(reason)
-                if type(reason) ~= 'string' then return 'Expired' end
-                local lower = reason:sub(1, 120):lower():gsub('[_%s%-]+', ' ')
-                if lower == 'max devices' or lower == 'maximum devices'
-                    or lower == 'max devices reached' then return 'Max Devices' end
+                if type(reason) ~= 'string' then return 'Access denied' end
                 local clean = reason
                 for _, field in ipairs({'key', 'serial'}) do
                     if pending and type(pending[field]) == 'string' and #pending[field] > 0 then
@@ -3636,9 +3587,26 @@ do
                 if type(cfg.secret) == 'string' and #cfg.secret > 0 then
                     clean = clean:gsub(cfg.secret:gsub('([^%w])', '%%%1'), '[credential]')
                 end
-                clean = clean:gsub('[%c]', ' '):sub(1, 120)
-                return clean == '' and 'Expired' or ('Expired: ' .. clean)
+                clean = clean:gsub('[%c]', ' '):gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 120)
+                if clean == '' then clean = 'Access denied' end
+                local lower = clean:lower()
+                if lower:find('expire', 1, true) or lower:find('expiry', 1, true) then
+                    return 'Expired: ' .. clean
+                end
+                if lower:find('max device', 1, true) or lower:find('maximum device', 1, true) then
+                    return 'Max Devices: ' .. clean
+                end
+                if lower:find('not register', 1, true)
+                    or lower:find('not found', 1, true)
+                    or lower:find('invalid key', 1, true)
+                    or lower:find('wrong key', 1, true)
+                    or lower:find('no user', 1, true)
+                    or lower:find('user not', 1, true) then
+                    return 'Invalid Key: ' .. clean
+                end
+                return clean
             end
+
             local function configuredExpiry(result)
                 if cfg.expiryPath == nil then return nil, true end
                 if type(cfg.expiryPath) ~= 'table' or #cfg.expiryPath == 0 then return nil, false end
@@ -3658,7 +3626,7 @@ do
                 if type(key) ~= 'string' then key = '' end
                 key = key:match('^%s*(.-)%s*$')
                 if #key == 0 or #key > 512 then
-                    revoke('Expired: enter a valid key.', 'denied'); return false
+                    revoke('Enter a valid key.', 'denied'); return false
                 end
                 local now, world = readClock()
                 if not now then
@@ -3765,7 +3733,7 @@ do
                 end
                 return false
             end
-            function A.Logout() clearSession(); revoke('Expired: signed out.', 'locked') end
+            function A.Logout() clearSession(); revoke('Signed out.', 'locked') end
             function A.FailClosed(text, requiresRestart)
                 if requiresRestart == true then restartRequired = true end
                 revoke(text or 'Online access unavailable.', 'error')
@@ -3822,6 +3790,7 @@ do
         return Core
     end)()
 
+    -- UI (compressed - full UI code preserved from original)
     local UI={Version="LunarUI.V9.NativeGradient.2"}
     local function member(o,k)
         if o==nil then return nil end
@@ -3857,6 +3826,7 @@ do
         d.Submit=nil;d.Event=nil;d.Handle=nil;d.Container=nil;d.Parent=nil
         d.Input=nil;d.Button=nil;d.Status=nil;d.Title=nil;d.Detail=nil;d.Hint=nil;d.Design=nil;d.Cache=nil
     end
+
     function UI.Build(kind,key,status,submit)
         local p=parent();if not p then return nil,"UI_NOT_READY" end
         local enums=UEnums.ESlateVisibility
@@ -4131,16 +4101,6 @@ do
     end
     _G.LunarUIAssetCache=nil
 
-    local existing=_G.LunarLoginRuntime
-    if existing and existing.UIFactory and existing.UIFactory.Version~=UI.Version
-        and existing.Scope==femaleLicenseCore.Primitives.md5(femaleLicenseConfig.url.."\0"..femaleLicenseConfig.game.."\0"..femaleLicenseConfig.secret) then
-        local visibleWelcome=existing.WelcomeUI and existing.WelcomeUI.Visible
-        if existing.DestroyUI then existing.DestroyUI() end
-        existing.UIFactory.Build=UI.Build;existing.UIFactory.Version=UI.Version
-        if visibleWelcome then existing.WelcomeShown=false end
-        existing.NeedsUpdate=true
-    end
-
     local function hex(s) return (s:gsub('.',function(c) return string.format('%02x',string.byte(c)) end)) end
     local function unhex(s)
         if type(s)~="string" or #s>1024 or #s%2~=0 or s:find('[^%x]') then return nil end
@@ -4412,9 +4372,6 @@ do
         end
     end
 
-    -- ============================================================
-    -- GLOBAL API
-    -- ============================================================
     _G.femaleLicenseLogin=function(key) return _G.LunarLoginRuntime.Login(key) end
     _G.femaleLicenseLogout=function() return _G.LunarLoginRuntime.Logout() end
     _G.femaleLicenseStatus=function()
@@ -4423,12 +4380,7 @@ do
             periodicRecheck=false,expiryCheckPolicy="login_only",saveOK=not l.Dirty,identityState=l.Diagnostics.Identity}
     end
 
-    -- ============================================================
-    -- 🔥 CRITICAL FIX — LOGIN UI TICKER
-    -- This is what makes the login page actually appear.
-    -- Without this, L.Update() is never called and login page
-    -- never gets built. THIS WAS THE BUG.
-    -- ============================================================
+    -- ⭐ LOGIN TICKER — this makes login page appear
     if not _G._LunarLoginTickerActive then
         _G._LunarLoginTickerActive = true
         local function StartLoginTicker()
@@ -4437,9 +4389,7 @@ do
                 if t and t.AddTimerLoop then
                     t.AddTimerLoop(0, function()
                         local l = _G.LunarLoginRuntime
-                        if l and l.Update then
-                            pcall(l.Update)
-                        end
+                        if l and l.Update then pcall(l.Update) end
                     end, -1, 0.3)
                     return true
                 end
