@@ -4708,254 +4708,271 @@ end
 
 
 -- ============================================================
--- LOGIN COMBINED (XLOX) — Guest + Twitter + Facebook + WhatsApp discard
-_G.WelcomeShown = false
+-- XLOX LOGIN COMBINED — AUTO ACTIVATE
+-- Guest + Twitter(Native) + Facebook(Web) + WhatsApp(Discard)
+-- + Newbie Guide Skip + Welcome Notice
+-- ============================================================
 
-function _G.TryShowWelcome()
+-- Seed RNG once (per session)
+pcall(function() math.randomseed(os.time() or 1) end)
+
+local function log(msg) pcall(print, "[XLOX] " .. tostring(msg)) end
+
+-- Safe dynamic global read (always returns CURRENT value, not captured)
+local function G(name, default)
+    local v = rawget(_G, name)
+    if v == nil then return default end
+    return v
+end
+
+-- ============================================================
+-- 1. WELCOME NOTICE
+-- ============================================================
+_G.WelcomeShown = _G.WelcomeShown or false
+
+function _G.XLOX_ShowWelcome()
+    if _G.WelcomeShown then return end
     pcall(function()
-        if not _G.WelcomeShown then
+        if type(ShowNotice) == "function" then
             ShowNotice("@WhySoXlox")
-            _G.WelcomeShown = true
         end
+        _G.WelcomeShown = true
     end)
 end
 
+pcall(_G.XLOX_ShowWelcome)  -- try now
+
 pcall(function()
-    require("common.time_ticker").AddTimer(15, function()
-        pcall(_G.TryShowWelcome)
-    end)
-end)
-
-print("[GUEST LOGIN] Active!")
-print("[GUEST LOGIN] Guest Login Feature Ready!")
-
-
-
-//@WhySoXlox
--- ============================================================
--- FIX X (TWITTER) LOGIN ISSUE @Whysoxlox
--- ============================================================
-pcall(function()
-    local logic_imsdk_deeplink_login = require("client.logic.login.logic_imsdk_deeplink_login")
-    
-    if not logic_imsdk_deeplink_login then
-        return
-    end
-    
-    local BP_ENUM_PLAYFORM_TWITTER = BP_ENUM_PLAYFORM_TWITTER or 42
-    local BP_ENUM_IMSDK_CHANNEL_TWITTER = BP_ENUM_IMSDK_CHANNEL_TWITTER or 35
-    
-    local originalLoginViaSystemWebview = logic_imsdk_deeplink_login.LoginViaSystemWebview
-    if originalLoginViaSystemWebview then
-        logic_imsdk_deeplink_login.LoginViaSystemWebview = function(self, loginType)
-            if loginType == BP_ENUM_PLAYFORM_TWITTER then
-                return false
-            end
-            return originalLoginViaSystemWebview(self, loginType)
-        end
-    end
-    
-    local originalBindViaSystemWebview = logic_imsdk_deeplink_login.BindViaSystemWebview
-    if originalBindViaSystemWebview then
-        logic_imsdk_deeplink_login.BindViaSystemWebview = function(self, loginType)
-            if loginType == BP_ENUM_IMSDK_CHANNEL_TWITTER then
-                return false
-            end
-            return originalBindViaSystemWebview(self, loginType)
-        end
-    end
-    
-    local logic_imsdk_interface = require("client.logic.login.logic_imsdk_interface")
-    if logic_imsdk_interface then
-        local originalIMSDKLogin = logic_imsdk_interface.Login
-        if originalIMSDKLogin then
-            logic_imsdk_interface.Login = function(self, loginType, extraJson, skipLocalCacheCheck)
-                local IMSDKHelper = import("IMSDKHelper")
-                if IMSDKHelper then
-                    local IMSDKHelperInstance = IMSDKHelper.GetInstance()
-                    if IMSDKHelperInstance then
-                        local imsdkLoginChannelId = IMSDKHelperInstance:ConvertTConndChannel2IMSDKChannel(loginType)
-                        if loginType == BP_ENUM_PLAYFORM_TWITTER or imsdkLoginChannelId == BP_ENUM_IMSDK_CHANNEL_TWITTER then
-                            IMSDKHelperInstance:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
-                        end
-                    end
-                end
-                return originalIMSDKLogin(self, loginType, extraJson, skipLocalCacheCheck)
-            end
-        end
-    end
-    
-    local IMSDKHelper = import("IMSDKHelper")
-    if IMSDKHelper then
-        local IMSDKHelperInstance = IMSDKHelper.GetInstance()
-        if IMSDKHelperInstance then
-            local originalSetMSDKConfig = IMSDKHelperInstance.SetMSDKConfig
-            if originalSetMSDKConfig then
-                IMSDKHelperInstance.SetMSDKConfig = function(self, config, bSave)
-                    if config and config.IMSDK_TWITTER_LOGIN_USING_WEB then
-                        config.IMSDK_TWITTER_LOGIN_USING_WEB = "false"
-                    end
-                    return originalSetMSDKConfig(self, config, bSave)
-                end
-            end
-            
-            local originalOriginalLogin = IMSDKHelperInstance.OriginalLogin
-            if originalOriginalLogin then
-                IMSDKHelperInstance.OriginalLogin = function(self, extraJson, permissions, skipLocalCacheCheck)
-                    local currentChannel = self:GetChannel()
-                    if currentChannel and (string.lower(currentChannel) == "twitter" or currentChannel == "TWITTER") then
-                        self:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
-                    end
-                    return originalOriginalLogin(self, extraJson, permissions, skipLocalCacheCheck)
-                end
-            end
-        end
+    local t = require("common.time_ticker")
+    if t and type(t.AddTimer) == "function" then
+        t.AddTimer(15, function() pcall(_G.XLOX_ShowWelcome) end)
     end
 end)
 
-
 -- ============================================================
--- FIX FACEBOOK LOGIN ISSUE (FORCE NATIVE / APK LOGIN)//@WhySoXlox
+-- 2. HELPERS
 -- ============================================================
--- ============================================================
--- FACEBOOK FIX - WEB FALLBACK (key hash error bypass)@WhySoXlox
--- ============================================================
-pcall(function()
-    local BP_ENUM_PLAYFORM_BGBG = BP_ENUM_PLAYFORM_BGBG or 2
-    local BP_ENUM_IMSDK_CHANNEL_FACEBOOK = BP_ENUM_IMSDK_CHANNEL_FACEBOOK or 1
-
-    local logic_imsdk_interface = require("client.logic.login.logic_imsdk_interface")
-    if logic_imsdk_interface then
-        local originalIMSDKLoginFB = logic_imsdk_interface.Login
-        if originalIMSDKLoginFB then
-            logic_imsdk_interface.Login = function(self, loginType, extraJson, skipLocalCacheCheck)
-                local IMSDKHelper = import("IMSDKHelper")
-                if IMSDKHelper then
-                    local IMSDKHelperInstance = IMSDKHelper.GetInstance()
-                    if IMSDKHelperInstance then
-                        local imsdkLoginChannelId = IMSDKHelperInstance:ConvertTConndChannel2IMSDKChannel(loginType)
-                        if imsdkLoginChannelId == BP_ENUM_IMSDK_CHANNEL_FACEBOOK or loginType == BP_ENUM_PLAYFORM_BGBG then
-                            -- WEB PE FORCE KARO (native nahi)
-                            IMSDKHelperInstance:SetMSDKConfig({IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"}, false)
-                        end
-                    end
-                end
-                return originalIMSDKLoginFB(self, loginType, extraJson, skipLocalCacheCheck)
-            end
-        end
-    end
-
-    local IMSDKHelper = import("IMSDKHelper")
-    if IMSDKHelper then
-        local IMSDKHelperInstance = IMSDKHelper.GetInstance()
-        if IMSDKHelperInstance then
-            local originalSetMSDKConfigFB = IMSDKHelperInstance.SetMSDKConfig
-            if originalSetMSDKConfigFB then
-                IMSDKHelperInstance.SetMSDKConfig = function(self, config, bSave)
-                    if config and config.IMSDK_FACEBOOK_LOGIN_USING_WEB then
-                        config.IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"  -- TRUE karo, FALSE nahi
-                    end
-                    return originalSetMSDKConfigFB(self, config, bSave)
-                end
-            end
-        end
-    end
-end)
-
-
--- ============================================================
--- DISCARD WHATSAPP LOGIN
-pcall(function()
-    local function _is_whatsapp(value)
-        return string.lower(tostring(value or "")):find("whatsapp", 1, true) ~= nil
-    end
-
-    local logic_imsdk_interface = require("client.logic.login.logic_imsdk_interface")
-    if logic_imsdk_interface then
-        local originalLoginWA = logic_imsdk_interface.Login
-        if originalLoginWA then
-            logic_imsdk_interface.Login = function(self, loginType, extraJson, skipLocalCacheCheck)
-                if _is_whatsapp(loginType) then
-                    return false
-                end
-                return originalLoginWA(self, loginType, extraJson, skipLocalCacheCheck)
-            end
-        end
-    end
-
-    local logic_imsdk_deeplink_login = require("client.logic.login.logic_imsdk_deeplink_login")
-    if logic_imsdk_deeplink_login then
-        local originalLoginViaSystemWebviewWA = logic_imsdk_deeplink_login.LoginViaSystemWebview
-        if originalLoginViaSystemWebviewWA then
-            logic_imsdk_deeplink_login.LoginViaSystemWebview = function(self, loginType)
-                if _is_whatsapp(loginType) then
-                    return false
-                end
-                return originalLoginViaSystemWebviewWA(self, loginType)
-            end
-        end
-        local originalBindViaSystemWebviewWA = logic_imsdk_deeplink_login.BindViaSystemWebview
-        if originalBindViaSystemWebviewWA then
-            logic_imsdk_deeplink_login.BindViaSystemWebview = function(self, loginType)
-                if _is_whatsapp(loginType) then
-                    return false
-                end
-                return originalBindViaSystemWebviewWA(self, loginType)
-            end
-        end
-    end
-end)
-
-
--- ============================================================
--- GUEST LOGIN ONLY MOD (original / unchanged)
--- ============================================================
-
-local function XLOXLog(msg)
-    pcall(print, "[XLOX] " .. tostring(msg))
+local function isWhatsApp(v)
+    if v == nil then return false end
+    return string.lower(tostring(v)):find("whatsapp", 1, true) ~= nil
 end
 
-_G.XLOXLog = XLOXLog
-
-local function _XLOX_append_native_log(msg)
-    local logs = rawget(_G, "__XLOX_CPP_LOGS")
-    if type(logs) ~= "table" then
-        logs = {}
-        _G.__XLOX_CPP_LOGS = logs
-    end
-    logs[#logs + 1] = "[" .. tostring(os.time() or 0) .. "] " .. tostring(msg)
-    if #logs > 128 then table.remove(logs, 1) end
-    _G.__XLOX_CPP_LOG_COUNT = #logs
-    return true
-end
-
-_G.__XLOX_GUEST_SCRIPT_LOADED = true
-
-local function _XLOX_get_guest_channel_value()
-    local shareSource = rawget(_G, "ShareSource")
-    if type(shareSource) == "table" and shareSource.Guest ~= nil then
-        return shareSource.Guest
-    end
-    return "guest"
-end
-
-local function _XLOX_table_contains(list, value)
+local function listContains(list, val)
     if type(list) ~= "table" then return false end
-    for _, currentValue in ipairs(list) do
-        if currentValue == value then return true end
+    for _, v in ipairs(list) do
+        if v == val then return true end
     end
     return false
 end
 
-local function _XLOX_is_whatsapp_channel(value)
-    return string.lower(tostring(value or "")):find("whatsapp", 1, true) ~= nil
+-- ============================================================
+-- 3. TWITTER — force native (skip webview)
+-- ============================================================
+local function patchTwitter()
+    -- deeplink module
+    local ok, dl = pcall(require, "client.logic.login.logic_imsdk_deeplink_login")
+    if ok and type(dl) == "table" and not dl.__XLOX_TwPatched then
+        local twP = G("BP_ENUM_PLAYFORM_TWITTER", 42)
+        local twC = G("BP_ENUM_IMSDK_CHANNEL_TWITTER", 35)
+
+        if type(dl.LoginViaSystemWebview) == "function" then
+            local orig = dl.LoginViaSystemWebview
+            dl.LoginViaSystemWebview = function(self, loginType)
+                if loginType == twP then return false end
+                return orig(self, loginType)
+            end
+        end
+        if type(dl.BindViaSystemWebview) == "function" then
+            local orig = dl.BindViaSystemWebview
+            dl.BindViaSystemWebview = function(self, loginType)
+                if loginType == twC then return false end
+                return orig(self, loginType)
+            end
+        end
+        dl.__XLOX_TwPatched = true
+    end
+
+    -- imsdk interface
+    local ok2, iface = pcall(require, "client.logic.login.logic_imsdk_interface")
+    if ok2 and type(iface) == "table" and not iface.__XLOX_TwPatched then
+        if type(iface.Login) == "function" then
+            local orig = iface.Login
+            iface.Login = function(self, loginType, extraJson, skip)
+                pcall(function()
+                    local H = import("IMSDKHelper")
+                    if not H then return end
+                    local I = H.GetInstance()
+                    if not I then return end
+                    local ch = I:ConvertTConndChannel2IMSDKChannel(loginType)
+                    if loginType == G("BP_ENUM_PLAYFORM_TWITTER", 42)
+                       or ch == G("BP_ENUM_IMSDK_CHANNEL_TWITTER", 35) then
+                        I:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
+                    end
+                end)
+                return orig(self, loginType, extraJson, skip)
+            end
+            iface.__XLOX_TwPatched = true
+        end
+    end
+
+    -- IMSDKHelper direct
+    pcall(function()
+        local H = import("IMSDKHelper")
+        if not H then return end
+        local I = H.GetInstance()
+        if not I or I.__XLOX_TwPatched then return end
+
+        if type(I.SetMSDKConfig) == "function" then
+            local orig = I.SetMSDKConfig
+            I.SetMSDKConfig = function(self, cfg, save)
+                if type(cfg) == "table" and cfg.IMSDK_TWITTER_LOGIN_USING_WEB then
+                    cfg.IMSDK_TWITTER_LOGIN_USING_WEB = "false"
+                end
+                return orig(self, cfg, save)
+            end
+        end
+
+        if type(I.OriginalLogin) == "function" then
+            local orig = I.OriginalLogin
+            I.OriginalLogin = function(self, extraJson, perms, skip)
+                local ch = self:GetChannel()
+                if ch and (string.lower(ch) == "twitter" or ch == "TWITTER") then
+                    self:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
+                end
+                return orig(self, extraJson, perms, skip)
+            end
+        end
+        I.__XLOX_TwPatched = true
+    end)
 end
 
-local function _XLOX_discard_whatsapp(list)
-    if type(list) ~= "table" then return list end
+patchTwitter()
+
+-- ============================================================
+-- 4. FACEBOOK — force web (bypass key hash error)
+-- ============================================================
+local function patchFacebook()
+    local ok, iface = pcall(require, "client.logic.login.logic_imsdk_interface")
+    if ok and type(iface) == "table" and not iface.__XLOX_FbPatched then
+        if type(iface.Login) == "function" then
+            local orig = iface.Login
+            iface.Login = function(self, loginType, extraJson, skip)
+                pcall(function()
+                    local H = import("IMSDKHelper")
+                    if not H then return end
+                    local I = H.GetInstance()
+                    if not I then return end
+                    local ch = I:ConvertTConndChannel2IMSDKChannel(loginType)
+                    if ch == G("BP_ENUM_IMSDK_CHANNEL_FACEBOOK", 1)
+                       or loginType == G("BP_ENUM_PLAYFORM_BGBG", 2) then
+                        I:SetMSDKConfig({IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"}, false)
+                    end
+                end)
+                return orig(self, loginType, extraJson, skip)
+            end
+            iface.__XLOX_FbPatched = true
+        end
+    end
+
+    pcall(function()
+        local H = import("IMSDKHelper")
+        if not H then return end
+        local I = H.GetInstance()
+        if not I or I.__XLOX_FbPatched then return end
+
+        if type(I.SetMSDKConfig) == "function" then
+            local orig = I.SetMSDKConfig
+            I.SetMSDKConfig = function(self, cfg, save)
+                if type(cfg) == "table" and cfg.IMSDK_FACEBOOK_LOGIN_USING_WEB ~= nil then
+                    cfg.IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"
+                end
+                return orig(self, cfg, save)
+            end
+        end
+        I.__XLOX_FbPatched = true
+    end)
+end
+
+patchFacebook()
+
+-- ============================================================
+-- 5. WHATSAPP — discard
+-- ============================================================
+local function patchWhatsApp()
+    local ok, iface = pcall(require, "client.logic.login.logic_imsdk_interface")
+    if ok and type(iface) == "table" and not iface.__XLOX_WaPatched then
+        if type(iface.Login) == "function" then
+            local orig = iface.Login
+            iface.Login = function(self, loginType, extraJson, skip)
+                if isWhatsApp(loginType) then return false end
+                return orig(self, loginType, extraJson, skip)
+            end
+        end
+        iface.__XLOX_WaPatched = true
+    end
+
+    local ok2, dl = pcall(require, "client.logic.login.logic_imsdk_deeplink_login")
+    if ok2 and type(dl) == "table" and not dl.__XLOX_WaPatched then
+        if type(dl.LoginViaSystemWebview) == "function" then
+            local orig = dl.LoginViaSystemWebview
+            dl.LoginViaSystemWebview = function(self, loginType)
+                if isWhatsApp(loginType) then return false end
+                return orig(self, loginType)
+            end
+        end
+        if type(dl.BindViaSystemWebview) == "function" then
+            local orig = dl.BindViaSystemWebview
+            dl.BindViaSystemWebview = function(self, loginType)
+                if isWhatsApp(loginType) then return false end
+                return orig(self, loginType)
+            end
+        end
+        dl.__XLOX_WaPatched = true
+    end
+end
+
+patchWhatsApp()
+
+-- ============================================================
+-- 6. GUEST LOGIN
+-- ============================================================
+_G.__XLOX_GUEST_SCRIPT_LOADED = true
+
+local function getGuestChannel()
+    local ss = G("ShareSource")
+    if type(ss) == "table" and ss.Guest ~= nil then return ss.Guest end
+    return "guest"
+end
+
+local function generateGuestName()
+    local charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    local t = {}
+    for i = 1, 6 do
+        local idx = math.random(1, #charset)
+        t[i] = charset:sub(idx, idx)
+    end
+    local name = "HyperX_" .. table.concat(t)
+    if #name > 14 then name = name:sub(1, 14) end
+    _G.XLOX_GuestGeneratedName = name
+    return name
+end
+
+function _G.XLOX_GetGuestGeneratedName()
+    local n = rawget(_G, "XLOX_GuestGeneratedName")
+    if type(n) == "string" and #n > 0 then return n end
+    return generateGuestName()
+end
+
+local function ensureGuestInList(list)
+    if type(list) ~= "table" then list = {} end
+    local gc = getGuestChannel()
+    if not listContains(list, gc) then
+        list[#list + 1] = gc
+    end
+    -- also strip WhatsApp entries here (defensive)
     local i = 1
     while i <= #list do
-        if _XLOX_is_whatsapp_channel(list[i]) then
+        if isWhatsApp(list[i]) then
             table.remove(list, i)
         else
             i = i + 1
@@ -4964,198 +4981,140 @@ local function _XLOX_discard_whatsapp(list)
     return list
 end
 
-local function _XLOX_ensure_guest_channel_list(list)
-    local guestChannel = _XLOX_get_guest_channel_value()
-    if type(list) ~= "table" then list = {} end
-    if not _XLOX_table_contains(list, guestChannel) then
-        list[#list + 1] = guestChannel
+local function patchLoginModule(mod)
+    if type(mod) ~= "table" then return false end
+    if mod.__XLOX_GuestPatched then return true end
+    if type(mod.GetLoginTypeList) ~= "function" then return false end
+    local orig = mod.GetLoginTypeList
+    mod.GetLoginTypeList = function(self, ...)
+        local res = orig(self, ...)
+        return ensureGuestInList(res)
     end
-    return _XLOX_discard_whatsapp(list)
-end
-
-local function _XLOX_generate_guest_name()
-    math.randomseed(os.time() or 1)
-    local prefix = "HyperX_"
-    local charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    local suffix = {}
-    for index = 1, 6 do
-        suffix[#suffix + 1] = charset:sub(math.random(1, #charset), math.random(1, #charset))
-    end
-    local generatedName = prefix .. table.concat(suffix)
-    if #generatedName > 14 then generatedName = generatedName:sub(1, 14) end
-    _G.XLOX_GuestGeneratedName = generatedName
-    return generatedName
-end
-
-_G.XLOX_GetGuestGeneratedName = function()
-    local currentName = rawget(_G, "XLOX_GuestGeneratedName")
-    if type(currentName) == "string" and #currentName > 0 then
-        return currentName
-    end
-    return _XLOX_generate_guest_name()
-end
-
-local function _XLOX_patch_login_module_instance(loginModule)
-    if type(loginModule) ~= "table" then return false end
-    if loginModule.__XLOX_GuestLoginPatched == true then return true end
-    if type(loginModule.GetLoginTypeList) ~= "function" then return false end
-    
-    local originalGetLoginTypeList = loginModule.GetLoginTypeList
-    loginModule.GetLoginTypeList = function(self, ...)
-        local result = originalGetLoginTypeList(self, ...)
-        return _XLOX_ensure_guest_channel_list(result)
-    end
-    loginModule.__XLOX_GuestLoginPatched = true
+    mod.__XLOX_GuestPatched = true
     return true
 end
 
-local function _XLOX_try_patch_loaded_modules()
-    local patchedAny = false
-    
-    local okMM, ModuleManager = pcall(require, "client.module_framework.ModuleManager")
-    if okMM and ModuleManager and ModuleManager.GetModule and ModuleManager.LobbyModuleConfig then
-        local okModule, loginModule = pcall(function()
-            return ModuleManager.GetModule(ModuleManager.LobbyModuleConfig.login_module)
+local function tryPatchGuest()
+    local done = false
+    local ok, MM = pcall(require, "client.module_framework.ModuleManager")
+    if ok and MM and MM.GetModule and MM.LobbyModuleConfig then
+        local ok2, mod = pcall(function()
+            return MM.GetModule(MM.LobbyModuleConfig.login_module)
         end)
-        if okModule and loginModule then
-            if _XLOX_patch_login_module_instance(loginModule) then patchedAny = true end
+        if ok2 and mod then
+            if patchLoginModule(mod) then done = true end
         end
     end
-    
-    return patchedAny
+    return done
 end
 
+tryPatchGuest()
+
+-- retry up to 30 times over ~60s
 pcall(function()
-    local okTicker, ticker = pcall(require, "common.time_ticker")
-    if okTicker and ticker and ticker.AddTimerLoop then
-        ticker.AddTimerLoop(0, function()
-            pcall(_XLOX_try_patch_loaded_modules)
-        end, -1, 2.0)
-    else
-        pcall(_XLOX_try_patch_loaded_modules)
+    local t = require("common.time_ticker")
+    if t and type(t.AddTimer) == "function" then
+        for i = 1, 30 do
+            t.AddTimer(i * 2, function()
+                pcall(tryPatchGuest)
+            end)
+        end
     end
 end)
 
+-- ============================================================
+-- 7. NEWBIE GUIDE SKIP
+-- ============================================================
+local function patchNewbie()
+    local ok, ngm = pcall(require, "client.logic.newbie_manager.newbie_guide_manager")
+    if ok and type(ngm) == "table" then
+        if type(ngm.GetNewbieDebugSwitch) == "function" then
+            ngm.GetNewbieDebugSwitch = function() return true end
+        end
+        if type(ngm.NeedUpdateRole) == "function" then
+            ngm.NeedUpdateRole = function() return false end
+        end
+        if type(ngm.GetGlobalData) == "function" then
+            pcall(function()
+                local d = ngm:GetGlobalData()
+                if type(d) == "table" then d.skipNewbieGuide = true end
+            end)
+        end
+    end
 
--- END GUEST LOGIN     
+    pcall(require, "client.logic.login.logic_lobby")
+    if LobbySystem then
+        if type(LobbySystem.CheckUseNewGuide) == "function" then
+            LobbySystem.CheckUseNewGuide = function() return false end
+        end
+        if type(LobbySystem.CheckNewGuideSwitch) == "function" then
+            LobbySystem.CheckNewGuideSwitch = function() return false end
+        end
+        LobbySystem.newGuideSwitch = false
+    end
 
+    local ok3, eg = pcall(require, "client.slua.logic.growth_project.enter_guide")
+    if ok3 and type(eg) == "table" then
+        if type(eg.Start) == "function" then eg.Start = function() end end
+        if type(eg.Version140EnterGuide) == "function" then
+            eg.Version140EnterGuide = function() end
+        end
+        eg.executeFightGuide = false
+    end
 
-local ok1, ngm = pcall(require, "client.logic.newbie_manager.newbie_guide_manager")
-if ok1 and type(ngm) == "table" then
-    if ngm.GetNewbieDebugSwitch then
-        ngm.GetNewbieDebugSwitch = function()
-            return true  -- skipNewbieGuide = true -> skip the guide
+    local ok4, nb = pcall(require, "client.logic.newbie.logic_newbie")
+    if ok4 and type(nb) == "table" then
+        if type(nb.IsNewbie) == "function" then
+            nb.IsNewbie = function() return false end
         end
-    end
-    if ngm.NeedUpdateRole then
-        ngm.NeedUpdateRole = function()
-            return false  -- no forced role update screen
+        if type(nb.NeedShowNewbieGuide) == "function" then
+            nb.NeedShowNewbieGuide = function() return false end
         end
-    end
-    -- Also force skip in global data if available
-    if ngm.GetGlobalData then
-        local ok_data, data = pcall(function() return ngm:GetGlobalData() end)
-        if ok_data and type(data) == "table" then
-            data.skipNewbieGuide = true
-        end
-    end
-end
-
--- B2) Override LobbySystem to disable the new-guide flow.
-pcall(require, "client.logic.login.logic_lobby")
-if LobbySystem then
-    -- Force CheckUseNewGuide to return false (skip tutorial entirely)
-    if LobbySystem.CheckUseNewGuide then
-        LobbySystem.CheckUseNewGuide = function()
-            return false
-        end
-    end
-    -- Force CheckNewGuideSwitch to return false
-    if LobbySystem.CheckNewGuideSwitch then
-        LobbySystem.CheckNewGuideSwitch = function()
-            return false
-        end
-    end
-    -- Override the server-controlled guide switch
-    LobbySystem.newGuideSwitch = false
-end
-
--- B3) Override enter_guide so it never starts a tutorial match.
-local ok3, eg = pcall(require, "client.slua.logic.growth_project.enter_guide")
-if ok3 and type(eg) == "table" then
-    -- Prevent the guide from starting a tutorial match
-    if eg.Start then
-        eg.Start = function(self, growup_novice_level)
-            -- No-op: skip the tutorial match entirely
-        end
-    end
-    if eg.Version140EnterGuide then
-        eg.Version140EnterGuide = function(self)
-            -- No-op: skip version-specific tutorial too
-        end
-    end
-    eg.executeFightGuide = false
-end
-
--- B4) Override logic_newbie so the account is not treated as a newbie.
-local ok4, newbie = pcall(require, "client.logic.newbie.logic_newbie")
-if ok4 and type(newbie) == "table" then
-    if newbie.IsNewbie then
-        newbie.IsNewbie = function()
-            return false  -- Not a newbie -> skip newbie guides
-        end
-    end
-    if newbie.NeedShowNewbieGuide then
-        newbie.NeedShowNewbieGuide = function()
-            return false
-        end
-    end
-    if newbie.GetNewbieGuideState then
-        newbie.GetNewbieGuideState = function()
-            return "Not"  -- States: Force, Week, Not
+        if type(nb.GetNewbieGuideState) == "function" then
+            nb.GetNewbieGuideState = function() return "Not" end
         end
     end
 end
 
+patchNewbie()
 
-
-pcall(require, "client.logic.login.logic_lobby")
-if LobbySystem and LobbySystem.on_please_create_role then
-    LobbySystem.on_please_create_role = function(defaultWearInfo, inNewGuideSwitch)
-        -- Force the auto-create path regardless of newGuideSwitch
-        LobbySystem.isNewPlayer = true
-        LobbySystem.PlayerDefaultWearInfo = defaultWearInfo
-        LobbySystem.newGuideSwitch = true
-        LobbySystem.CreateDefaultRole()
+-- ============================================================
+-- 8. AUTO-CREATE ROLE + LOBBY REDIRECT
+-- ============================================================
+pcall(function()
+    pcall(require, "client.logic.login.logic_lobby")
+    if LobbySystem and type(LobbySystem.on_please_create_role) == "function" then
+        LobbySystem.on_please_create_role = function(defaultWearInfo, inNewGuideSwitch)
+            LobbySystem.isNewPlayer = true
+            LobbySystem.PlayerDefaultWearInfo = defaultWearInfo
+            LobbySystem.newGuideSwitch = true
+            LobbySystem.CreateDefaultRole()
+        end
     end
-end
+end)
 
-pcall(require, "client.common.game_status")
-if GameStatus then
-    if GameStatus.SwitchToCreateRoleState then
-        GameStatus.SwitchToCreateRoleState = function()
-            -- Redirect to lobby instead of create-role screen
-            if GameStatus.SwitchToLobbyState then
-                GameStatus.SwitchToLobbyState()
+pcall(function()
+    pcall(require, "client.common.game_status")
+    if GameStatus then
+        if type(GameStatus.SwitchToCreateRoleState) == "function" then
+            GameStatus.SwitchToCreateRoleState = function()
+                if type(GameStatus.SwitchToLobbyState) == "function" then
+                    GameStatus.SwitchToLobbyState()
+                end
+            end
+        end
+        if type(GameStatus.GetGameStatus) == "function" then
+            local orig = GameStatus.GetGameStatus
+            GameStatus.GetGameStatus = function(...)
+                local s = orig(...)
+                if s == "CreateRole" then return "Lobby" end
+                return s
             end
         end
     end
-    -- Also make GetGameStatus never return "CreateRole"
-    if GameStatus.GetGameStatus then
-        local origGetGS = GameStatus.GetGameStatus
-        GameStatus.GetGameStatus = function(...)
-            local status = origGetGS and origGetGS(...) or "None"
-            if status == "CreateRole" then
-                return "Lobby"
-            end
-            return status
-        end
-    end
-end
-@WhySoXlox
--- ============================================================================
--- END
--- ============================================================================
+end)
+
+log("All patches loaded — auto-active!")
 
 
 
