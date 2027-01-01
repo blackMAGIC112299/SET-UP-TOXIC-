@@ -3337,22 +3337,67 @@ local function g_Black_Toxic000_ESPWriteSettings(path,payload)
 end
 
 -- ============================================================================
+-- LOGIN KEY SYSTEM — FIXED COMPLETE (login page will appear)
+-- ============================================================================
+
+local g_Black_Toxic000_ESPSettingsFile = "Black_Toxic000_UMG_ESP_settings.lua"
+
+local function g_Black_Toxic000_ESPSettingsPaths()
+    local paths = {
+        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.pubg.krmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.rekoo.pubgm/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.pubg.imobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        "Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        "ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        g_Black_Toxic000_ESPSettingsFile
+    }
+    local home=nil
+    pcall(function() if os and os.getenv then home=os.getenv("HOME") end end)
+    if type(home)=="string" and home~="" then
+        table.insert(paths,1,home.."/Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile)
+    end
+    return paths
+end
+
+local function g_Black_Toxic000_ESPWriteSettings(path,payload)
+    local atomic=os and type(os.rename)=="function"
+    local target=atomic and path..".tmp" or path
+    local opened,file=pcall(io.open,target,"w")
+    if not opened or not file then return false,"Open failed: "..target end
+    local closed=false
+    local ok,err=pcall(function()
+        local result,reason=file:write(payload)
+        assert(result,reason or "Settings write failed")
+        if file.flush then local flushed,why=file:flush();assert(flushed,why or "Settings flush failed") end
+        local result,reason=file:close();closed=true
+        assert(result,reason or "Settings close failed")
+    end)
+    if not closed then pcall(function() file:close() end) end
+    if ok and atomic then
+        local called,result,reason=pcall(os.rename,target,path)
+        ok=called and result~=nil and result~=false
+        err=ok and nil or (reason or result or "Settings rename failed")
+    end
+    if not ok and atomic and os.remove then pcall(os.remove,target) end
+    return ok,err,atomic
+end
+
+-- ============================================================================
 -- BEGIN LOGIN SYSTEM
 -- ============================================================================
 do
     local licenseScope
 
     local femaleLicenseConfig = {
-        url = 'https://key.authapi.xyz/server', game = 'BGMI',
+        url = 'https://www.rlfly.dpdns.org/connect', game = 'BGMI',
         timeout = 10, clockSkew = 120, expiryPath = nil,
         manualExpiry = "2026-12-31 23:59:59", tamperTolerance = 5,
         secret = 'Vm8Lk7Uj2JmsjCPVPVjrLa7zgfx3uz5E',
     }
 
     local femaleLicenseCore = (function()
-        -- -------------------------------------------------------------------
-        -- Pure-Lua MD5 / form encoding primitives (no native dependency)
-        -- -------------------------------------------------------------------
         local Primitives = (function()
             local floor, abs, max = math.floor, math.abs, math.max
             local byte, char, format = string.byte, string.char, string.format
@@ -3458,9 +3503,6 @@ do
                     constant_time_equal = constant_time_equal, name_uuid = name_uuid}
         end)()
 
-        -- -------------------------------------------------------------------
-        -- Session persistence (in-process, keyed by licenseScope)
-        -- -------------------------------------------------------------------
         local SESSION_KEY='__LunarLicenseSessionV7'
         local function loadSession()
             local t=rawget(_G,SESSION_KEY)
@@ -3471,9 +3513,6 @@ do
         end
         local function clearSession() _G[SESSION_KEY]=nil end
 
-        -- -------------------------------------------------------------------
-        -- Local expiry validator (fixed offline expiry from manualExpiry)
-        -- -------------------------------------------------------------------
         local CreateLocalExpiry = function(cfg)
             local E = {}
             local expiredText = 'Mod expired. DM @Black_Toxic000 for renewal.'
@@ -3521,9 +3560,6 @@ do
             return E
         end
 
-        -- -------------------------------------------------------------------
-        -- Authorization state machine (login, tick, bind/unbind, state)
-        -- -------------------------------------------------------------------
         local CreateAuth = function(P, cfg, deps)
             local A = {}
             licenseScope=P.md5(cfg.url.."\0"..cfg.game.."\0"..cfg.secret)
@@ -3786,9 +3822,6 @@ do
         return Core
     end)()
 
-    -- -----------------------------------------------------------------------
-    -- UI factory: login panel + welcome panel (LunarUI.V9.NativeGradient.2)
-    -- -----------------------------------------------------------------------
     local UI={Version="LunarUI.V9.NativeGradient.2"}
     local function member(o,k)
         if o==nil then return nil end
@@ -3824,9 +3857,6 @@ do
         d.Submit=nil;d.Event=nil;d.Handle=nil;d.Container=nil;d.Parent=nil
         d.Input=nil;d.Button=nil;d.Status=nil;d.Title=nil;d.Detail=nil;d.Hint=nil;d.Design=nil;d.Cache=nil
     end
-    -- Approved red/green frame, dark red/green heading, light full-color body.
-    -- All gradient/angle/brush work happens at construction. No animation,
-    -- background asset, network dependency, text outline or external backdrop.
     function UI.Build(kind,key,status,submit)
         local p=parent();if not p then return nil,"UI_NOT_READY" end
         local enums=UEnums.ESlateVisibility
@@ -3861,8 +3891,6 @@ do
                 slot:SetAutoSize(false);slot:SetPosition(vector(x,y));slot:SetSize(vector(ww,hh));slot:SetZOrder(z)
                 return slot
             end
-            -- Flatten static gradient rectangles before applying 50% alpha.
-            -- Overlapping body/badge/button fills must not accumulate opacity.
             local artwork={}
             local function drawRect(x,y,ww,hh,c,z,opacity)
                 local w=make("Border",d.Container)
@@ -3899,8 +3927,6 @@ do
                         end
                         pieces=nextPieces;if #pieces==0 then break end
                     end
-                    -- Coalesce adjacent pieces of the same solid gradient strip.
-                    -- This keeps clipping from multiplying native UI widgets.
                     local changed=true
                     while changed do
                         changed=false
@@ -3935,7 +3961,7 @@ do
                 return color(a[1]+(b[1]-a[1])*u,a[2]+(b[2]-a[2])*u,a[3]+(b[3]-a[3])*u,opacity)
             end
             local function panel(x,y,ww,hh,cut,stops,z,columns,opacity)
-                columns=math.min(columns,12) -- Static cached gradient geometry.
+                columns=math.min(columns,12)
                 for i=0,columns-1 do
                     local a=ww*i/columns;local b=ww*(i+1)/columns
                     local inset=math.max(0,cut-math.min(a,ww-b))
@@ -3996,8 +4022,6 @@ do
             local white=color(255,255,255)
             local forest=color(10,48,26)
             local burgundy=color(86,20,35)
-            -- Perimeter only: an opaque full-panel backing would destroy
-            -- the requested body transparency even with alpha on the body.
             panel(6,6,W-12,H-12,10,body,2,24,.5)
             rail(13,0,W-26,6,frame,3,24)
             rail(13,H-6,W-26,6,frame,3,24)
@@ -4034,7 +4058,6 @@ do
                 line(W-27,145,W-20,138,2,color(242,219,164),4)
                 d.Input=make("EditableTextBox",d.Container)
                 d.Input:SetText(key or "")
-                -- Input-specific native style; TextBlock-only methods stay unused.
                 local fg=forest;local bg=color(255,244,216,0)
                 local inputStyle=member(d.Input,"WidgetStyle")
                 if inputStyle then
@@ -4108,9 +4131,6 @@ do
     end
     _G.LunarUIAssetCache=nil
 
-    -- -----------------------------------------------------------------------
-    -- Hot UI upgrade: keep the verified session across reloads
-    -- -----------------------------------------------------------------------
     local existing=_G.LunarLoginRuntime
     if existing and existing.UIFactory and existing.UIFactory.Version~=UI.Version
         and existing.Scope==femaleLicenseCore.Primitives.md5(femaleLicenseConfig.url.."\0"..femaleLicenseConfig.game.."\0"..femaleLicenseConfig.secret) then
@@ -4121,18 +4141,12 @@ do
         existing.NeedsUpdate=true
     end
 
-    -- -----------------------------------------------------------------------
-    -- Local hex helpers (for storing key/seed as hex in identity file)
-    -- -----------------------------------------------------------------------
     local function hex(s) return (s:gsub('.',function(c) return string.format('%02x',string.byte(c)) end)) end
     local function unhex(s)
         if type(s)~="string" or #s>1024 or #s%2~=0 or s:find('[^%x]') then return nil end
         return (s:gsub('..',function(v) return string.char(tonumber(v,16)) end))
     end
 
-    -- -----------------------------------------------------------------------
-    -- Runtime construction (one per process; keyed by config scope)
-    -- -----------------------------------------------------------------------
     local current=_G.LunarLoginRuntime
     local expectedScope=femaleLicenseCore.Primitives.md5(femaleLicenseConfig.url.."\0"..femaleLicenseConfig.game.."\0"..femaleLicenseConfig.secret)
     if not current or current.Scope~=expectedScope then
@@ -4141,8 +4155,6 @@ do
             Key="",Seed="",Scope=expectedScope,StorageVersion=1,Status="Enter your key",Diagnostics={HTTP=0,DeviceReads=0}}
         _G.LunarLoginRuntime=L
         L.UIFactory=UI
-        -- Identity is pinned independently of the feature-settings location.
-        -- All IO is bounded and happens at startup/login, or a delayed save retry.
         local paths=g_Black_Toxic000_ESPSettingsPaths()
         for i,path in ipairs(paths) do paths[i]=path:gsub("Black_Toxic000_UMG_ESP_settings.lua$","Black_Toxic000_LOGIN_V7_settings.lua") end
         local function loginPath(featurePath)
@@ -4225,7 +4237,6 @@ do
                         if record.Key~="" then L.Key=record.Key;break end
                     end
                 end
-                -- A matching legacy copy can recover the key after a lost write.
                 if L.Key=="" then
                     for _,record in ipairs(legacy) do
                         if record.Seed==L.Seed and record.Key~="" then L.Key=record.Key;break end
@@ -4264,7 +4275,6 @@ do
                 local device=identityPath(base)
                 local old,oldState=readRecord(base,false)
                 local current,currentState=readRecord(device,true)
-                -- Never fork around an unreadable/conflicting saved identity.
                 if oldState~="unreadable" and currentState~="unreadable"
                     and oldState~="other_scope" and currentState~="other_scope"
                     and (not old or old.Seed==L.Seed or L.HasIdentityRecord)
@@ -4289,7 +4299,6 @@ do
         end
         L.BindSettingsPath=function(featurePath)
             L.PreferredPath=loginPath(featurePath)
-            -- Once recovered, neither the key nor seed is replaced by settings.
             if not L.IdentityPinned then recover() end
             if L.Seed~="" and not L.IdentityError and (L.Dirty or not L.IdentityPersisted) then L.Save() end
         end
@@ -4300,13 +4309,35 @@ do
             end
             if L.Seed=="" then
                 L.Diagnostics.DeviceReads=L.Diagnostics.DeviceReads+1
-                local id=Client.GetPhoneDeviceID()
-                assert(type(id)=="string" and #id>0 and #id<=512,"DEVICE_ID_UNAVAILABLE")
+                local id=nil
+                pcall(function()
+                    if Client and Client.GetPhoneDeviceID then
+                        id=Client.GetPhoneDeviceID()
+                    end
+                end)
+                if not id or type(id)~="string" or #id==0 then
+                    pcall(function()
+                        if DeviceID and DeviceID.GetDeviceID then
+                            id=DeviceID.GetDeviceID()
+                        end
+                    end)
+                end
+                if not id or type(id)~="string" or #id==0 then
+                    pcall(function()
+                        if _G.GetFakeDeviceId then
+                            id=_G.GetFakeDeviceId()
+                        end
+                    end)
+                end
+                if not id or type(id)~="string" or #id==0 then
+                    id="fallback-"..tostring(L.Scope)
+                end
+                if type(id)~="string" or #id>512 then
+                    id="fallback-"..tostring(L.Scope)
+                end
                 L.Seed=id
             end
             local saved=L.Save()
-            -- A readable previously stored identity stays usable on read-only
-            -- storage. Backup repair must not invent or force a new device ID.
             assert(saved or L.IdentityPersisted,"DEVICE_CACHE_SAVE_FAILED")
         end
         recover()
@@ -4377,19 +4408,53 @@ do
                     pcall(function() d.Input:SetIsEnabled(not L.Pending);d.Button:SetIsEnabled(not L.Pending) end)
                 end
             end
-            L.NeedsUpdate=true -- Half-second retry/readiness while locked only.
+            L.NeedsUpdate=true
         end
     end
 
-    -- -----------------------------------------------------------------------
-    -- Global API
-    -- -----------------------------------------------------------------------
+    -- ============================================================
+    -- GLOBAL API
+    -- ============================================================
     _G.femaleLicenseLogin=function(key) return _G.LunarLoginRuntime.Login(key) end
     _G.femaleLicenseLogout=function() return _G.LunarLoginRuntime.Logout() end
     _G.femaleLicenseStatus=function()
         local l=_G.LunarLoginRuntime
         return {authorized=l.Authorized,pending=l.Pending,message=l.Status,
             periodicRecheck=false,expiryCheckPolicy="login_only",saveOK=not l.Dirty,identityState=l.Diagnostics.Identity}
+    end
+
+    -- ============================================================
+    -- 🔥 CRITICAL FIX — LOGIN UI TICKER
+    -- This is what makes the login page actually appear.
+    -- Without this, L.Update() is never called and login page
+    -- never gets built. THIS WAS THE BUG.
+    -- ============================================================
+    if not _G._LunarLoginTickerActive then
+        _G._LunarLoginTickerActive = true
+        local function StartLoginTicker()
+            local ok = pcall(function()
+                local t = require("common.time_ticker")
+                if t and t.AddTimerLoop then
+                    t.AddTimerLoop(0, function()
+                        local l = _G.LunarLoginRuntime
+                        if l and l.Update then
+                            pcall(l.Update)
+                        end
+                    end, -1, 0.3)
+                    return true
+                end
+                return false
+            end)
+            if not ok then
+                pcall(function()
+                    local t = require("common.time_ticker")
+                    if t and t.AddTimerOnce then
+                        t.AddTimerOnce(1.0, StartLoginTicker)
+                    end
+                end)
+            end
+        end
+        StartLoginTicker()
     end
 end
 -- ============================================================================
