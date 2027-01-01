@@ -3280,12 +3280,12 @@ end
 
 
 -- ============================================================================
--- LOGIN KEY SYSTEM — SINGLE CLEAN FILE (no duplicates, compiles fine)
+-- LOGIN KEY SYSTEM — COMPLETE FIXED WORKING VERSION
+-- Author: @Black_Toxic000 / @Black_Toxic000
 -- Server: https://key.authapi.xyz/server  (game = BGMI)
--- Author: @Black_Toxic000
 -- ============================================================================
 
-local g_Black_Toxic000_ESPSettingsFile = "Black_Toxic000_UMG_ESP_settings.lua"
+local g_Black_Toxic000_ESPSettingsFile = "TOXICPIECE_UMG_ESP_settings.lua"
 
 local function g_Black_Toxic000_ESPSettingsPaths()
     local paths = {
@@ -3335,11 +3335,8 @@ end
 do
     local licenseScope
 
-    -- ⭐ URL: tera header comment kehta hai key.authapi.xyz
-    -- Agar "Invalid Key: not registered" aaye toh niche wala URL try kar
-    local femaleLicenseConfig = {
+    local TOXICLicenseConfig = {
         url = 'https://key.authapi.xyz/server',
-        -- url = 'https://www.rlfly.dpdns.org/connect',  -- fallback
         game = 'BGMI',
         timeout = 10,
         clockSkew = 120,
@@ -3349,7 +3346,7 @@ do
         secret = 'Vm8Lk7Uj2JmsjCPVPVjrLa7zgfx3uz5E',
     }
 
-    local femaleLicenseCore = (function()
+    local TOXICLicenseCore = (function()
         local Primitives = (function()
             local floor, abs, max = math.floor, math.abs, math.max
             local byte, char, format = string.byte, string.char, string.format
@@ -3574,7 +3571,7 @@ do
                 return generation == before and allowed
             end
 
-            -- ⭐ FIXED: No misleading "Expired:" prefix
+            -- ⭐ FIXED: no misleading "Expired:" prefix for non-expiry messages
             local function denyReason(reason)
                 if type(reason) ~= 'string' then return 'Access denied' end
                 local clean = reason
@@ -3617,6 +3614,7 @@ do
                 end
                 return v, finite(v) and v > 0 and v % 1 == 0
             end
+
             local function begin(key)
                 if restartRequired or pending then return false end
                 if localExpiry then
@@ -3790,7 +3788,6 @@ do
         return Core
     end)()
 
-    -- UI (compressed - full UI code preserved from original)
     local UI={Version="LunarUI.V9.NativeGradient.2"}
     local function member(o,k)
         if o==nil then return nil end
@@ -4101,6 +4098,16 @@ do
     end
     _G.LunarUIAssetCache=nil
 
+    local existing=_G.LunarLoginRuntime
+    if existing and existing.UIFactory and existing.UIFactory.Version~=UI.Version
+        and existing.Scope==TOXICLicenseCore.Primitives.md5(TOXICLicenseConfig.url.."\0"..TOXICLicenseConfig.game.."\0"..TOXICLicenseConfig.secret) then
+        local visibleWelcome=existing.WelcomeUI and existing.WelcomeUI.Visible
+        if existing.DestroyUI then existing.DestroyUI() end
+        existing.UIFactory.Build=UI.Build;existing.UIFactory.Version=UI.Version
+        if visibleWelcome then existing.WelcomeShown=false end
+        existing.NeedsUpdate=true
+    end
+
     local function hex(s) return (s:gsub('.',function(c) return string.format('%02x',string.byte(c)) end)) end
     local function unhex(s)
         if type(s)~="string" or #s>1024 or #s%2~=0 or s:find('[^%x]') then return nil end
@@ -4108,7 +4115,7 @@ do
     end
 
     local current=_G.LunarLoginRuntime
-    local expectedScope=femaleLicenseCore.Primitives.md5(femaleLicenseConfig.url.."\0"..femaleLicenseConfig.game.."\0"..femaleLicenseConfig.secret)
+    local expectedScope=TOXICLicenseCore.Primitives.md5(TOXICLicenseConfig.url.."\0"..TOXICLicenseConfig.game.."\0"..TOXICLicenseConfig.secret)
     if not current or current.Scope~=expectedScope then
         if current and current.DestroyUI then current.DestroyUI() end
         local L={Authorized=false,Pending=false,NeedsUpdate=true,WelcomeShown=false,
@@ -4116,7 +4123,7 @@ do
         _G.LunarLoginRuntime=L
         L.UIFactory=UI
         local paths=g_Black_Toxic000_ESPSettingsPaths()
-        for i,path in ipairs(paths) do paths[i]=path:gsub("Black_Toxic000_UMG_ESP_settings.lua$","Black_Toxic000_LOGIN_V7_settings.lua") end
+        for i,path in ipairs(paths) do paths[i]=path:gsub("TOXICPIECE_UMG_ESP_settings.lua$","Black_Toxic000_LOGIN_V7_settings.lua") end
         local function loginPath(featurePath)
             if type(featurePath)~="string" then return nil end
             local prefix=featurePath:match("^(.*[/\\])[^/\\]+$")
@@ -4126,7 +4133,7 @@ do
             return path:gsub("Black_Toxic000_LOGIN_V7_settings%.lua$","Black_Toxic000_DEVICE_V1_settings.lua")
         end
         local function digest(key,seed)
-            return femaleLicenseCore.Primitives.md5("LUNAR-DEVICE-1\0"..L.Scope.."\0"..key.."\0"..seed)
+            return TOXICLicenseCore.Primitives.md5("LUNAR-DEVICE-1\0"..L.Scope.."\0"..key.."\0"..seed)
         end
         local function readRecord(path,identity)
             if not (io and type(io.open)=="function") then return nil,"unreadable" end
@@ -4305,13 +4312,13 @@ do
         local function wake()
             local f=_G.LunarFeatures;if f and f.Wake and not f.Token.Stopped then f.Wake() end
         end
-        L.Core=femaleLicenseCore
-        L.Auth=femaleLicenseCore.new(femaleLicenseConfig,{
+        L.Core=TOXICLicenseCore
+        L.Auth=TOXICLicenseCore.new(TOXICLicenseConfig,{
             clock=function() local t=os.time();return t,L.Scope end,
             wall=function() return os.time() end,
             serial=function(key)
                 L.EnsureIdentity()
-                return femaleLicenseCore.Primitives.name_uuid('female-LUA-V1\0'..key..'\0'..L.Seed)
+                return TOXICLicenseCore.Primitives.name_uuid('female-LUA-V1\0'..key..'\0'..L.Seed)
             end,
             decode=function(raw) local json=require("common.json_util");return json.decode(raw) end,
             post=function(url,headers,body,callback,timeout)
@@ -4372,18 +4379,18 @@ do
         end
     end
 
-    _G.femaleLicenseLogin=function(key) return _G.LunarLoginRuntime.Login(key) end
-    _G.femaleLicenseLogout=function() return _G.LunarLoginRuntime.Logout() end
-    _G.femaleLicenseStatus=function()
+    _G.TOXICLicenseLogin=function(key) return _G.LunarLoginRuntime.Login(key) end
+    _G.TOXICLicenseLogout=function() return _G.LunarLoginRuntime.Logout() end
+    _G.TOXICLicenseStatus=function()
         local l=_G.LunarLoginRuntime
         return {authorized=l.Authorized,pending=l.Pending,message=l.Status,
             periodicRecheck=false,expiryCheckPolicy="login_only",saveOK=not l.Dirty,identityState=l.Diagnostics.Identity}
     end
 
-    -- ⭐ LOGIN TICKER — this makes login page appear
-    if not _G._LunarLoginTickerActive then
-        _G._LunarLoginTickerActive = true
-        local function StartLoginTicker()
+    -- ⭐ LOGIN TICKER — makes login page appear on screen
+    if not _G._TOXICLoginTickerActive then
+        _G._TOXICLoginTickerActive = true
+        local function StartTOXICLoginTicker()
             local ok = pcall(function()
                 local t = require("common.time_ticker")
                 if t and t.AddTimerLoop then
@@ -4399,12 +4406,12 @@ do
                 pcall(function()
                     local t = require("common.time_ticker")
                     if t and t.AddTimerOnce then
-                        t.AddTimerOnce(1.0, StartLoginTicker)
+                        t.AddTimerOnce(1.0, StartTOXICLoginTicker)
                     end
                 end)
             end
         end
-        StartLoginTicker()
+        StartTOXICLoginTicker()
     end
 end
 -- ============================================================================
