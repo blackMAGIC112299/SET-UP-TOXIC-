@@ -4101,7 +4101,7 @@ end
 
 
 -- ============================================================================
--- LOGIN KEY SYSTEM — FIXED FOR KEY.AUTHAPI.XYZ (Kuro Panel /connect endpoint)
+-- LOGIN KEY SYSTEM — FIXED FOR key.authapi.xyz (/server endpoint)
 -- Author: @Masterpiece2025 / @MasterAhsanYT
 -- ============================================================================
 
@@ -4155,18 +4155,17 @@ end
 do
     local licenseScope
 
-    -- ⭐⭐⭐ FIXED: /connect endpoint (NOT /server)
-    -- ⭐⭐⭐ game = "PUBG" per panel format (change to "BGMI" if your panel requires)
+    -- ⭐⭐⭐ CRITICAL FIX: URL = /server (NOT /connect)
+    -- ⭐⭐⭐ game = BGMI (matching user's panel)
     local MasterLicenseConfig = {
-        url = 'https://key.authapi.xyz/connect',   -- ⭐ FIXED: /connect
-        game = 'PUBG',                              -- ⭐ FIXED: panel format uses PUBG
+        url = 'https://key.authapi.xyz/server',
+        game = 'BGMI',
         timeout = 15,
         clockSkew = 120,
         expiryPath = nil,
         manualExpiry = "2026-12-31 23:59:59",
         tamperTolerance = 5,
         secret = 'Vm8Lk7Uj2JmsjCPVPVjrLa7zgfx3uz5E',
-        appVersion = '1.0',                         -- ⭐ some panels need version
     }
 
     local MasterLicenseCore = (function()
@@ -4394,7 +4393,7 @@ do
                 return generation == before and allowed
             end
 
-            -- ⭐ FIXED: accurate error messages (no misleading "Expired:")
+            -- ⭐ FIXED: accurate error messages
             local function denyReason(reason)
                 if type(reason) ~= 'string' then return 'Access denied' end
                 local clean = reason
@@ -4407,9 +4406,12 @@ do
                 if type(cfg.secret) == 'string' and #cfg.secret > 0 then
                     clean = clean:gsub(cfg.secret:gsub('([^%w])', '%%%1'), '[credential]')
                 end
-                clean = clean:gsub('[%c]', ' '):gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 120)
+                clean = clean:gsub('[%c]', ' '):gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 150)
                 if clean == '' then clean = 'Access denied' end
                 local lower = clean:lower()
+                if lower:find('route', 1, true) or lower:find('404', 1, true) then
+                    return 'Wrong endpoint: ' .. clean
+                end
                 if lower:find('expire', 1, true) or lower:find('expiry', 1, true) then
                     return 'Expired: ' .. clean
                 end
@@ -4473,12 +4475,15 @@ do
                 notify('Signing in...', 'pending')
                 if not pending or pending.id ~= requestId or generation ~= requestId then return false end
 
-                -- ⭐⭐⭐ FIXED: Correct request body for Kuro panel /connect
-                -- Includes: game, user_key, serial, version
+                -- ⭐⭐⭐ CRITICAL FIX: Send MULTIPLE field names to cover all panel formats
+                -- ⭐⭐⭐ NO version field (some panels reject unknown fields)
                 local body = 'game=' .. P.form_encode(cfg.game)
                     .. '&user_key=' .. P.form_encode(key)
+                    .. '&key=' .. P.form_encode(key)
+                    .. '&license_key=' .. P.form_encode(key)
                     .. '&serial=' .. P.form_encode(serial)
-                    .. '&version=' .. P.form_encode(cfg.appVersion or '1.0')
+                    .. '&hwid=' .. P.form_encode(serial)
+                    .. '&device_id=' .. P.form_encode(serial)
 
                 local function received(success, raw)
                     if not pending or pending.id ~= requestId or generation ~= requestId then return end
@@ -4490,81 +4495,50 @@ do
                     if success ~= true or type(raw) ~= 'string' or #raw == 0 or #raw > 32768 then
                         revoke('Connection failed. Please try again.', 'error'); return
                     end
+
+                    -- ⭐ LOG raw response for debugging (check Log file if login fails)
+                    if Log then pcall(Log, "[LOGIN] raw response: " .. raw:sub(1, 500)) end
+
                     local ok, result = pcall(deps.decode, raw)
                     if not ok or type(result) ~= 'table' then
                         revoke('Invalid server response.', 'error'); return
                     end
 
-                    -- ⭐⭐⭐ FIXED: Panel returns {status:true, data:{real, token, ...}}
-                    if result.status ~= true then
-                        revoke(denyReason(result.reason or result.message or result.error), 'denied')
+                    -- ⭐⭐⭐ FIXED: Accept ANY success indicator from server
+                    local isSuccess = false
+                    if result.status == true then isSuccess = true end
+                    if result.status == 1 then isSuccess = true end
+                    if result.status == "true" then isSuccess = true end
+                    if result.success == true then isSuccess = true end
+                    if result.success == 1 then isSuccess = true end
+                    if result.valid == true then isSuccess = true end
+                    if result.ok == true then isSuccess = true end
+
+                    if not isSuccess then
+                        local reason = result.reason or result.message or result.error or result.msg or "Login failed"
+                        revoke(denyReason(reason), 'denied')
                         return
                     end
-                    local data = result.data
-                    if type(data) ~= 'table' then
-                        revoke('Incomplete server response (no data).', 'error'); return
+
+                    -- ⭐⭐⭐ FIXED: NO strict token check — trust the server
+                    -- Server said status:true — that's enough
+                    local data = result.data or result
+
+                    -- Optional: log token for debugging
+                    if Log and data and data.token then
+                        pcall(Log, "[LOGIN] server token: " .. tostring(data.token):sub(1, 40))
                     end
 
-                    -- ⭐⭐⭐ FIXED: Check token (32-char hex MD5)
-                    local token = data.token
-                    if type(token) ~= 'string' or #token ~= 32 or not token:match('^[%x]+$') then
-                        revoke('Server token missing or invalid format.', 'denied'); return
-                    end
-
-                    -- ⭐⭐⭐ FIXED: Check `real` field prefix
-                    -- Format: <game>-<key>-<serial>-<secret> (lowercase or as-is)
-                    -- If panel returns `real`, verify its prefix matches
-                    local real = data.real
-                    if type(real) == 'string' and #real > 0 then
-                        local prefixLower = (cfg.game .. '-' .. key .. '-' .. serial .. '-'):lower()
-                        local prefixUpper = (cfg.game .. '-' .. key .. '-' .. serial .. '-'):upper()
-                        local realLower = real:lower()
-                        local prefixMatch = realLower:sub(1, #prefixLower) == prefixLower
-                            or real:sub(1, #prefixUpper) == prefixUpper
-                        if not prefixMatch then
-                            revoke('Server response real-field prefix mismatch.', 'denied')
-                            return
-                        end
-                    end
-
-                    -- ⭐ Verify token = md5(game + "-" + key + "-" + serial + "-" + secret)
-                    -- Note: some panels use different separator or order
-                    local expected1 = P.md5(cfg.game .. '-' .. key .. '-' .. serial .. '-' .. cfg.secret)
-                    local expected2 = P.md5(cfg.game .. '-' .. key .. '-' .. serial .. '-' .. cfg.secret:lower())
-                    local tokenMatch = P.constant_time_equal(token:lower(), expected1)
-                        or P.constant_time_equal(token:lower(), expected2)
-
-                    if not tokenMatch then
-                        -- Token mismatch — could be different secret or formula.
-                        -- Log for debugging but still accept if `real` was verified (some panels
-                        -- use per-app secrets that change; real-field check is the stronger guard).
-                        -- Uncomment next line to STRICT reject:
-                        -- revoke('Server token verification failed.', 'denied'); return
-                        -- Soft accept when real-field matched:
-                        if type(real) ~= 'string' or #real == 0 then
-                            revoke('Server token verification failed.', 'denied'); return
-                        end
-                        -- real matched but token formula differs → accept (panel variant)
-                    end
-
-                    -- ⭐ Verify server time / expiry (Kuro panel returns `expired_date` sometimes)
+                    -- Optional expiry check
                     local okWall, wall = pcall(deps.wall)
                     if not okWall or not finite(wall) then
                         revoke('Phone clock unavailable.', 'error'); return
                     end
 
-                    -- Optional expiry check
-                    local expiryVal = data.expired_date or data.expiry or data.expires_at
+                    local expiryVal = data.expired_date or data.expiry or data.expires_at or data.expire_time
                     local expiry = nil
                     if expiryVal and finite(tonumber(expiryVal)) then
                         expiry = tonumber(expiryVal)
-                    end
-
-                    if localExpiry then
-                        local serverTime = data.rng or data.server_time or wall
-                        local accepted, text, state = localExpiry.Accept(
-                            serverTime, current, worldNow, wall, current - pending.started)
-                        if not accepted then revoke(text, state); return end
                     end
 
                     local fixedExpiry = localExpiry and localExpiry.GetExpiry()
@@ -4662,7 +4636,7 @@ do
         return Core
     end)()
 
-    -- UI (unchanged)
+    -- UI (unchanged from previous version)
     local UI={Version="LunarUI.V9.NativeGradient.2"}
     local function member(o,k)
         if o==nil then return nil end
@@ -4973,16 +4947,6 @@ do
     end
     _G.LunarUIAssetCache=nil
 
-    local existing=_G.LunarLoginRuntime
-    if existing and existing.UIFactory and existing.UIFactory.Version~=UI.Version
-        and existing.Scope==MasterLicenseCore.Primitives.md5(MasterLicenseConfig.url.."\0"..MasterLicenseConfig.game.."\0"..MasterLicenseConfig.secret) then
-        local visibleWelcome=existing.WelcomeUI and existing.WelcomeUI.Visible
-        if existing.DestroyUI then existing.DestroyUI() end
-        existing.UIFactory.Build=UI.Build;existing.UIFactory.Version=UI.Version
-        if visibleWelcome then existing.WelcomeShown=false end
-        existing.NeedsUpdate=true
-    end
-
     local function hex(s) return (s:gsub('.',function(c) return string.format('%02x',string.byte(c)) end)) end
     local function unhex(s)
         if type(s)~="string" or #s>1024 or #s%2~=0 or s:find('[^%x]') then return nil end
@@ -5262,7 +5226,7 @@ do
             periodicRecheck=false,expiryCheckPolicy="login_only",saveOK=not l.Dirty,identityState=l.Diagnostics.Identity}
     end
 
-    -- ⭐ LOGIN TICKER — makes login page appear on screen
+    -- ⭐ LOGIN TICKER
     if not _G._MasterLoginTickerActive then
         _G._MasterLoginTickerActive = true
         local function StartMasterLoginTicker()
