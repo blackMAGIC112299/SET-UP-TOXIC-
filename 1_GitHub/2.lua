@@ -223,14 +223,14 @@ do
     local isMenuOpen = false
 
     local function GetCanvas()
-        if parentCanvas and Game:IsValid(parentCanvas) then return parentCanvas end
+        if parentCanvas and IsValid(parentCanvas) then return parentCanvas end
         parentCanvas = nil
         pcall(function()
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
-            if not MainUI or not Game:IsValid(MainUI) then return end
-            if MainUI.CanvasPanel_0 and Game:IsValid(MainUI.CanvasPanel_0) then parentCanvas = MainUI.CanvasPanel_0
-            elseif MainUI.CanvasPanel_42 and Game:IsValid(MainUI.CanvasPanel_42) then parentCanvas = MainUI.CanvasPanel_42 end
+            if not MainUI or not IsValid(MainUI) then return end
+            if MainUI.CanvasPanel_0 and IsValid(MainUI.CanvasPanel_0) then parentCanvas = MainUI.CanvasPanel_0
+            elseif MainUI.CanvasPanel_42 and IsValid(MainUI.CanvasPanel_42) then parentCanvas = MainUI.CanvasPanel_42 end
         end)
         return parentCanvas
     end
@@ -336,24 +336,6 @@ do
         BuildMenu()
     end)
 end
-
-local function MakeSidebarBtn(parent, label, y, tabIndex)
-        DrawGlowFrame(parent, valX, btnY, valW, btnH, C.accent, 251)
-        Text(parent, fmtVal(getVal()), valX + valW/2, btnY + btnH/2, 16, C.accent, 252, 0.5, 0.5)
-
-        Layer(parent, nextX, btnY, btnW, btnH, C.bg_sidebar, 250)
-        DrawGlowFrame(parent, nextX, btnY, btnW, btnH, C.accent, 251)
-        Text(parent, "NEXT", nextX + btnW/2, btnY + btnH/2, 11, C.text_white, 252, 0.5, 0.5)
-        MakeBtn(parent, nextX, btnY, btnW, btnH, 900, function()
-            local cur = getVal()
-            local idx = 1
-            for i, v in ipairs(valArray) do if math.abs(v - cur) < 0.01 then idx = i break end end
-            idx = idx + 1
-            if idx > #valArray then idx = 1 end
-            setVal(valArray[idx])
-            BuildMenu()
-        end)
-    end
 
     local function MakeSidebarBtn(parent, label, y, tabIndex)
         local isActive = (activeTab == tabIndex)
@@ -672,16 +654,29 @@ end
 _G._EnsureXFloatButton = EnsureFloatButton
 _G._ResetMatchUIState = ResetMatchUIState
 
--- Immediate attempt on module load
+-- Match-epoch aware X button healer (re-binds on every match start/restart)
+_G._X_MENU_EPOCH = (_G._X_MENU_EPOCH or 0) + 1
+local _myEpoch = _G._X_MENU_EPOCH
+
+local function ForceRefreshXMenu(reason)
+    if _G._X_MENU_EPOCH ~= _myEpoch then return end
+    pcall(function()
+        if _G._ResetMatchUIState then pcall(_G._ResetMatchUIState, reason or "refresh") end
+        pcall(EnsureFloatButton)
+    end)
+end
+_G._ForceRefreshXMenu = ForceRefreshXMenu
+
 pcall(EnsureFloatButton)
 
--- Re-bind ticker on every load (in case previous match timer belonged to old destroyed world/ticker)
 do
     local function StartFloatHealerLoop()
+        if _G._X_MENU_EPOCH ~= _myEpoch then return end
         pcall(EnsureFloatButton)
         local ok = pcall(function()
             local t = require("common.time_ticker")
-            if t and t.AddTimerLoop then
+            if t and t.AddTimerLoop and not _G._XFloatTickerBound then
+                _G._XFloatTickerBound = true
                 t.AddTimerLoop(0, function()
                     pcall(EnsureFloatButton)
                 end, -1, 0.75)
@@ -700,10 +695,10 @@ do
     end
     StartFloatHealerLoop()
 
-    -- Also attach a PC game timer so even if common.time_ticker resets across match loads, X button still recovers
     pcall(function()
         local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
-        if pc and IsValid(pc) and pc.AddGameTimer then
+        if pc and IsValid(pc) and pc.AddGameTimer and not pc._XFloatTimerAdded then
+            pc._XFloatTimerAdded = true
             pc:AddGameTimer(0.75, true, function()
                 pcall(EnsureFloatButton)
             end)
@@ -2982,9 +2977,9 @@ do
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
             if MainUI and Game:IsValid(MainUI) then
-                if MainUI.CanvasPanel_0 and Game:IsValid(MainUI.CanvasPanel_0) then
+                if MainUI.CanvasPanel_0 and IsValid(MainUI.CanvasPanel_0) then
                     C = MainUI.CanvasPanel_0
-                elseif MainUI.CanvasPanel_42 and Game:IsValid(MainUI.CanvasPanel_42) then
+                elseif MainUI.CanvasPanel_42 and IsValid(MainUI.CanvasPanel_42) then
                     C = MainUI.CanvasPanel_42
                 end
             end
@@ -4914,18 +4909,25 @@ end
                 ResetAimbotValues("match exited")
                 _G._MENU_nilStreak = 0
             end
+            local prevInMatch = _G._MENU_wasInMatch
             _G._MENU_wasInMatch = inMatch
-            if _G._EnsureXFloatButton then pcall(_G._EnsureXFloatButton) end
 
             -- TRIGGER 3: New Player Object (New Match Spawn)
             if meObj ~= nil and _G._MENU_lastPlayerObj ~= nil and meObj ~= _G._MENU_lastPlayerObj then
                 print("[MENU] TRIGGER 3: new match spawn")
-                if inMatch and not _G._MENU_wasInMatch then
+                if _G._ResetMatchUIState then pcall(_G._ResetMatchUIState, "new match spawn") end
+                if inMatch and not prevInMatch then
                     ResetAllToggles("new match spawn")
                 end
                 ResetAimbotValues("new match spawn")
             end
             if meObj ~= nil then _G._MENU_lastPlayerObj = meObj end
+
+            if _G._ForceRefreshXMenu and not inMatch and prevInMatch then
+                pcall(_G._ForceRefreshXMenu, "match exited")
+            elseif _G._EnsureXFloatButton then
+                pcall(_G._EnsureXFloatButton)
+            end
         end)
 
         pcall(function()
@@ -6895,7 +6897,9 @@ end
 
 function BRPlayerCharacterBase:ReceiveBeginPlay()
   BRPlayerCharacterBase.__super.ReceiveBeginPlay(self)
-  if _G._EnsureXFloatButton then
+  if self.Role == ENetRole.ROLE_AutonomousProxy and _G._ForceRefreshXMenu then
+    pcall(_G._ForceRefreshXMenu, "ReceiveBeginPlay")
+  elseif _G._EnsureXFloatButton then
     pcall(_G._EnsureXFloatButton)
   end
   self:AddControlEvent(self, "MovementModeChangedDelegate", self.HandleOnMovementModeChangedNew, self)
@@ -8342,17 +8346,17 @@ end
 
 local function MD5Bypass()
     pcall(function()
-        local console = import("KismetSystemLibrary")
-        if console then
-            console.ExecuteConsoleCommand(nil, "pak.DisablePakSignatureCheck 1")
-            console.ExecuteConsoleCommand(nil, "pakchunk.EnableSignatureCheck 0")
-            console.ExecuteConsoleCommand(nil, "s.VerifyPak 0")
-            console.ExecuteConsoleCommand(nil, "sig.Check 0")
-            console.ExecuteConsoleCommand(nil, "security.DisableChecks 1")
-            console.ExecuteConsoleCommand(nil, "CheatManager.EnableCheat 1")
-            console.ExecuteConsoleCommand(nil, "Net.BlockAllAntiCheat 1")
-            console.ExecuteConsoleCommand(nil, "AntiCheat.DisableAll 1")
-            console.ExecuteConsoleCommand(nil, "t.MaxFPS 165")
+        local ksl = import("KismetSystemLibrary")
+        if ksl then
+            ksl.ExecuteConsoleCommand(nil, "pak.DisablePakSignatureCheck 1")
+            ksl.ExecuteConsoleCommand(nil, "pakchunk.EnableSignatureCheck 0")
+            ksl.ExecuteConsoleCommand(nil, "s.VerifyPak 0")
+            ksl.ExecuteConsoleCommand(nil, "sig.Check 0")
+            ksl.ExecuteConsoleCommand(nil, "security.DisableChecks 1")
+            ksl.ExecuteConsoleCommand(nil, "CheatManager.EnableCheat 1")
+            ksl.ExecuteConsoleCommand(nil, "Net.BlockAllAntiCheat 1")
+            ksl.ExecuteConsoleCommand(nil, "AntiCheat.DisableAll 1")
+            ksl.ExecuteConsoleCommand(nil, "t.MaxFPS 165")
         end
         local CMode = import("CreativeModeBlueprintLibrary")
         if CMode then
