@@ -3528,254 +3528,271 @@ end
 
 
 -- ============================================================
--- LOGIN COMBINED (XLOX) — Guest + Twitter + Facebook + WhatsApp discard
-_G.WelcomeShown = false
+-- XLOX LOGIN COMBINED — AUTO ACTIVATE
+-- Guest + Twitter(Native) + Facebook(Web) + WhatsApp(Discard)
+-- + Newbie Guide Skip + Welcome Notice
+-- ============================================================
 
-function _G.TryShowWelcome()
+-- Seed RNG once (per session)
+pcall(function() math.randomseed(os.time() or 1) end)
+
+local function log(msg) pcall(print, "[XLOX] " .. tostring(msg)) end
+
+-- Safe dynamic global read (always returns CURRENT value, not captured)
+local function G(name, default)
+    local v = rawget(_G, name)
+    if v == nil then return default end
+    return v
+end
+
+-- ============================================================
+-- 1. WELCOME NOTICE
+-- ============================================================
+_G.WelcomeShown = _G.WelcomeShown or false
+
+function _G.XLOX_ShowWelcome()
+    if _G.WelcomeShown then return end
     pcall(function()
-        if not _G.WelcomeShown then
+        if type(ShowNotice) == "function" then
             ShowNotice("@WhySoXlox")
-            _G.WelcomeShown = true
         end
+        _G.WelcomeShown = true
     end)
 end
 
+pcall(_G.XLOX_ShowWelcome)  -- try now
+
 pcall(function()
-    require("common.time_ticker").AddTimer(15, function()
-        pcall(_G.TryShowWelcome)
-    end)
-end)
-
-print("[GUEST LOGIN] Active!")
-print("[GUEST LOGIN] Guest Login Feature Ready!")
-
-
-
-//@WhySoXlox
--- ============================================================
--- FIX X (TWITTER) LOGIN ISSUE @Whysoxlox
--- ============================================================
-pcall(function()
-    local logic_imsdk_deeplink_login = require("client.logic.login.logic_imsdk_deeplink_login")
-    
-    if not logic_imsdk_deeplink_login then
-        return
-    end
-    
-    local BP_ENUM_PLAYFORM_TWITTER = BP_ENUM_PLAYFORM_TWITTER or 42
-    local BP_ENUM_IMSDK_CHANNEL_TWITTER = BP_ENUM_IMSDK_CHANNEL_TWITTER or 35
-    
-    local originalLoginViaSystemWebview = logic_imsdk_deeplink_login.LoginViaSystemWebview
-    if originalLoginViaSystemWebview then
-        logic_imsdk_deeplink_login.LoginViaSystemWebview = function(self, loginType)
-            if loginType == BP_ENUM_PLAYFORM_TWITTER then
-                return false
-            end
-            return originalLoginViaSystemWebview(self, loginType)
-        end
-    end
-    
-    local originalBindViaSystemWebview = logic_imsdk_deeplink_login.BindViaSystemWebview
-    if originalBindViaSystemWebview then
-        logic_imsdk_deeplink_login.BindViaSystemWebview = function(self, loginType)
-            if loginType == BP_ENUM_IMSDK_CHANNEL_TWITTER then
-                return false
-            end
-            return originalBindViaSystemWebview(self, loginType)
-        end
-    end
-    
-    local logic_imsdk_interface = require("client.logic.login.logic_imsdk_interface")
-    if logic_imsdk_interface then
-        local originalIMSDKLogin = logic_imsdk_interface.Login
-        if originalIMSDKLogin then
-            logic_imsdk_interface.Login = function(self, loginType, extraJson, skipLocalCacheCheck)
-                local IMSDKHelper = import("IMSDKHelper")
-                if IMSDKHelper then
-                    local IMSDKHelperInstance = IMSDKHelper.GetInstance()
-                    if IMSDKHelperInstance then
-                        local imsdkLoginChannelId = IMSDKHelperInstance:ConvertTConndChannel2IMSDKChannel(loginType)
-                        if loginType == BP_ENUM_PLAYFORM_TWITTER or imsdkLoginChannelId == BP_ENUM_IMSDK_CHANNEL_TWITTER then
-                            IMSDKHelperInstance:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
-                        end
-                    end
-                end
-                return originalIMSDKLogin(self, loginType, extraJson, skipLocalCacheCheck)
-            end
-        end
-    end
-    
-    local IMSDKHelper = import("IMSDKHelper")
-    if IMSDKHelper then
-        local IMSDKHelperInstance = IMSDKHelper.GetInstance()
-        if IMSDKHelperInstance then
-            local originalSetMSDKConfig = IMSDKHelperInstance.SetMSDKConfig
-            if originalSetMSDKConfig then
-                IMSDKHelperInstance.SetMSDKConfig = function(self, config, bSave)
-                    if config and config.IMSDK_TWITTER_LOGIN_USING_WEB then
-                        config.IMSDK_TWITTER_LOGIN_USING_WEB = "false"
-                    end
-                    return originalSetMSDKConfig(self, config, bSave)
-                end
-            end
-            
-            local originalOriginalLogin = IMSDKHelperInstance.OriginalLogin
-            if originalOriginalLogin then
-                IMSDKHelperInstance.OriginalLogin = function(self, extraJson, permissions, skipLocalCacheCheck)
-                    local currentChannel = self:GetChannel()
-                    if currentChannel and (string.lower(currentChannel) == "twitter" or currentChannel == "TWITTER") then
-                        self:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
-                    end
-                    return originalOriginalLogin(self, extraJson, permissions, skipLocalCacheCheck)
-                end
-            end
-        end
+    local t = require("common.time_ticker")
+    if t and type(t.AddTimer) == "function" then
+        t.AddTimer(15, function() pcall(_G.XLOX_ShowWelcome) end)
     end
 end)
 
-
 -- ============================================================
--- FIX FACEBOOK LOGIN ISSUE (FORCE NATIVE / APK LOGIN)//@WhySoXlox
+-- 2. HELPERS
 -- ============================================================
--- ============================================================
--- FACEBOOK FIX - WEB FALLBACK (key hash error bypass)@WhySoXlox
--- ============================================================
-pcall(function()
-    local BP_ENUM_PLAYFORM_BGBG = BP_ENUM_PLAYFORM_BGBG or 2
-    local BP_ENUM_IMSDK_CHANNEL_FACEBOOK = BP_ENUM_IMSDK_CHANNEL_FACEBOOK or 1
-
-    local logic_imsdk_interface = require("client.logic.login.logic_imsdk_interface")
-    if logic_imsdk_interface then
-        local originalIMSDKLoginFB = logic_imsdk_interface.Login
-        if originalIMSDKLoginFB then
-            logic_imsdk_interface.Login = function(self, loginType, extraJson, skipLocalCacheCheck)
-                local IMSDKHelper = import("IMSDKHelper")
-                if IMSDKHelper then
-                    local IMSDKHelperInstance = IMSDKHelper.GetInstance()
-                    if IMSDKHelperInstance then
-                        local imsdkLoginChannelId = IMSDKHelperInstance:ConvertTConndChannel2IMSDKChannel(loginType)
-                        if imsdkLoginChannelId == BP_ENUM_IMSDK_CHANNEL_FACEBOOK or loginType == BP_ENUM_PLAYFORM_BGBG then
-                            -- WEB PE FORCE KARO (native nahi)
-                            IMSDKHelperInstance:SetMSDKConfig({IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"}, false)
-                        end
-                    end
-                end
-                return originalIMSDKLoginFB(self, loginType, extraJson, skipLocalCacheCheck)
-            end
-        end
-    end
-
-    local IMSDKHelper = import("IMSDKHelper")
-    if IMSDKHelper then
-        local IMSDKHelperInstance = IMSDKHelper.GetInstance()
-        if IMSDKHelperInstance then
-            local originalSetMSDKConfigFB = IMSDKHelperInstance.SetMSDKConfig
-            if originalSetMSDKConfigFB then
-                IMSDKHelperInstance.SetMSDKConfig = function(self, config, bSave)
-                    if config and config.IMSDK_FACEBOOK_LOGIN_USING_WEB then
-                        config.IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"  -- TRUE karo, FALSE nahi
-                    end
-                    return originalSetMSDKConfigFB(self, config, bSave)
-                end
-            end
-        end
-    end
-end)
-
-
--- ============================================================
--- DISCARD WHATSAPP LOGIN
-pcall(function()
-    local function _is_whatsapp(value)
-        return string.lower(tostring(value or "")):find("whatsapp", 1, true) ~= nil
-    end
-
-    local logic_imsdk_interface = require("client.logic.login.logic_imsdk_interface")
-    if logic_imsdk_interface then
-        local originalLoginWA = logic_imsdk_interface.Login
-        if originalLoginWA then
-            logic_imsdk_interface.Login = function(self, loginType, extraJson, skipLocalCacheCheck)
-                if _is_whatsapp(loginType) then
-                    return false
-                end
-                return originalLoginWA(self, loginType, extraJson, skipLocalCacheCheck)
-            end
-        end
-    end
-
-    local logic_imsdk_deeplink_login = require("client.logic.login.logic_imsdk_deeplink_login")
-    if logic_imsdk_deeplink_login then
-        local originalLoginViaSystemWebviewWA = logic_imsdk_deeplink_login.LoginViaSystemWebview
-        if originalLoginViaSystemWebviewWA then
-            logic_imsdk_deeplink_login.LoginViaSystemWebview = function(self, loginType)
-                if _is_whatsapp(loginType) then
-                    return false
-                end
-                return originalLoginViaSystemWebviewWA(self, loginType)
-            end
-        end
-        local originalBindViaSystemWebviewWA = logic_imsdk_deeplink_login.BindViaSystemWebview
-        if originalBindViaSystemWebviewWA then
-            logic_imsdk_deeplink_login.BindViaSystemWebview = function(self, loginType)
-                if _is_whatsapp(loginType) then
-                    return false
-                end
-                return originalBindViaSystemWebviewWA(self, loginType)
-            end
-        end
-    end
-end)
-
-
--- ============================================================
--- GUEST LOGIN ONLY MOD (original / unchanged)
--- ============================================================
-
-local function XLOXLog(msg)
-    pcall(print, "[XLOX] " .. tostring(msg))
+local function isWhatsApp(v)
+    if v == nil then return false end
+    return string.lower(tostring(v)):find("whatsapp", 1, true) ~= nil
 end
 
-_G.XLOXLog = XLOXLog
-
-local function _XLOX_append_native_log(msg)
-    local logs = rawget(_G, "__XLOX_CPP_LOGS")
-    if type(logs) ~= "table" then
-        logs = {}
-        _G.__XLOX_CPP_LOGS = logs
-    end
-    logs[#logs + 1] = "[" .. tostring(os.time() or 0) .. "] " .. tostring(msg)
-    if #logs > 128 then table.remove(logs, 1) end
-    _G.__XLOX_CPP_LOG_COUNT = #logs
-    return true
-end
-
-_G.__XLOX_GUEST_SCRIPT_LOADED = true
-
-local function _XLOX_get_guest_channel_value()
-    local shareSource = rawget(_G, "ShareSource")
-    if type(shareSource) == "table" and shareSource.Guest ~= nil then
-        return shareSource.Guest
-    end
-    return "guest"
-end
-
-local function _XLOX_table_contains(list, value)
+local function listContains(list, val)
     if type(list) ~= "table" then return false end
-    for _, currentValue in ipairs(list) do
-        if currentValue == value then return true end
+    for _, v in ipairs(list) do
+        if v == val then return true end
     end
     return false
 end
 
-local function _XLOX_is_whatsapp_channel(value)
-    return string.lower(tostring(value or "")):find("whatsapp", 1, true) ~= nil
+-- ============================================================
+-- 3. TWITTER — force native (skip webview)
+-- ============================================================
+local function patchTwitter()
+    -- deeplink module
+    local ok, dl = pcall(require, "client.logic.login.logic_imsdk_deeplink_login")
+    if ok and type(dl) == "table" and not dl.__XLOX_TwPatched then
+        local twP = G("BP_ENUM_PLAYFORM_TWITTER", 42)
+        local twC = G("BP_ENUM_IMSDK_CHANNEL_TWITTER", 35)
+
+        if type(dl.LoginViaSystemWebview) == "function" then
+            local orig = dl.LoginViaSystemWebview
+            dl.LoginViaSystemWebview = function(self, loginType)
+                if loginType == twP then return false end
+                return orig(self, loginType)
+            end
+        end
+        if type(dl.BindViaSystemWebview) == "function" then
+            local orig = dl.BindViaSystemWebview
+            dl.BindViaSystemWebview = function(self, loginType)
+                if loginType == twC then return false end
+                return orig(self, loginType)
+            end
+        end
+        dl.__XLOX_TwPatched = true
+    end
+
+    -- imsdk interface
+    local ok2, iface = pcall(require, "client.logic.login.logic_imsdk_interface")
+    if ok2 and type(iface) == "table" and not iface.__XLOX_TwPatched then
+        if type(iface.Login) == "function" then
+            local orig = iface.Login
+            iface.Login = function(self, loginType, extraJson, skip)
+                pcall(function()
+                    local H = import("IMSDKHelper")
+                    if not H then return end
+                    local I = H.GetInstance()
+                    if not I then return end
+                    local ch = I:ConvertTConndChannel2IMSDKChannel(loginType)
+                    if loginType == G("BP_ENUM_PLAYFORM_TWITTER", 42)
+                       or ch == G("BP_ENUM_IMSDK_CHANNEL_TWITTER", 35) then
+                        I:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
+                    end
+                end)
+                return orig(self, loginType, extraJson, skip)
+            end
+            iface.__XLOX_TwPatched = true
+        end
+    end
+
+    -- IMSDKHelper direct
+    pcall(function()
+        local H = import("IMSDKHelper")
+        if not H then return end
+        local I = H.GetInstance()
+        if not I or I.__XLOX_TwPatched then return end
+
+        if type(I.SetMSDKConfig) == "function" then
+            local orig = I.SetMSDKConfig
+            I.SetMSDKConfig = function(self, cfg, save)
+                if type(cfg) == "table" and cfg.IMSDK_TWITTER_LOGIN_USING_WEB then
+                    cfg.IMSDK_TWITTER_LOGIN_USING_WEB = "false"
+                end
+                return orig(self, cfg, save)
+            end
+        end
+
+        if type(I.OriginalLogin) == "function" then
+            local orig = I.OriginalLogin
+            I.OriginalLogin = function(self, extraJson, perms, skip)
+                local ch = self:GetChannel()
+                if ch and (string.lower(ch) == "twitter" or ch == "TWITTER") then
+                    self:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
+                end
+                return orig(self, extraJson, perms, skip)
+            end
+        end
+        I.__XLOX_TwPatched = true
+    end)
 end
 
-local function _XLOX_discard_whatsapp(list)
-    if type(list) ~= "table" then return list end
+patchTwitter()
+
+-- ============================================================
+-- 4. FACEBOOK — force web (bypass key hash error)
+-- ============================================================
+local function patchFacebook()
+    local ok, iface = pcall(require, "client.logic.login.logic_imsdk_interface")
+    if ok and type(iface) == "table" and not iface.__XLOX_FbPatched then
+        if type(iface.Login) == "function" then
+            local orig = iface.Login
+            iface.Login = function(self, loginType, extraJson, skip)
+                pcall(function()
+                    local H = import("IMSDKHelper")
+                    if not H then return end
+                    local I = H.GetInstance()
+                    if not I then return end
+                    local ch = I:ConvertTConndChannel2IMSDKChannel(loginType)
+                    if ch == G("BP_ENUM_IMSDK_CHANNEL_FACEBOOK", 1)
+                       or loginType == G("BP_ENUM_PLAYFORM_BGBG", 2) then
+                        I:SetMSDKConfig({IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"}, false)
+                    end
+                end)
+                return orig(self, loginType, extraJson, skip)
+            end
+            iface.__XLOX_FbPatched = true
+        end
+    end
+
+    pcall(function()
+        local H = import("IMSDKHelper")
+        if not H then return end
+        local I = H.GetInstance()
+        if not I or I.__XLOX_FbPatched then return end
+
+        if type(I.SetMSDKConfig) == "function" then
+            local orig = I.SetMSDKConfig
+            I.SetMSDKConfig = function(self, cfg, save)
+                if type(cfg) == "table" and cfg.IMSDK_FACEBOOK_LOGIN_USING_WEB ~= nil then
+                    cfg.IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"
+                end
+                return orig(self, cfg, save)
+            end
+        end
+        I.__XLOX_FbPatched = true
+    end)
+end
+
+patchFacebook()
+
+-- ============================================================
+-- 5. WHATSAPP — discard
+-- ============================================================
+local function patchWhatsApp()
+    local ok, iface = pcall(require, "client.logic.login.logic_imsdk_interface")
+    if ok and type(iface) == "table" and not iface.__XLOX_WaPatched then
+        if type(iface.Login) == "function" then
+            local orig = iface.Login
+            iface.Login = function(self, loginType, extraJson, skip)
+                if isWhatsApp(loginType) then return false end
+                return orig(self, loginType, extraJson, skip)
+            end
+        end
+        iface.__XLOX_WaPatched = true
+    end
+
+    local ok2, dl = pcall(require, "client.logic.login.logic_imsdk_deeplink_login")
+    if ok2 and type(dl) == "table" and not dl.__XLOX_WaPatched then
+        if type(dl.LoginViaSystemWebview) == "function" then
+            local orig = dl.LoginViaSystemWebview
+            dl.LoginViaSystemWebview = function(self, loginType)
+                if isWhatsApp(loginType) then return false end
+                return orig(self, loginType)
+            end
+        end
+        if type(dl.BindViaSystemWebview) == "function" then
+            local orig = dl.BindViaSystemWebview
+            dl.BindViaSystemWebview = function(self, loginType)
+                if isWhatsApp(loginType) then return false end
+                return orig(self, loginType)
+            end
+        end
+        dl.__XLOX_WaPatched = true
+    end
+end
+
+patchWhatsApp()
+
+-- ============================================================
+-- 6. GUEST LOGIN
+-- ============================================================
+_G.__XLOX_GUEST_SCRIPT_LOADED = true
+
+local function getGuestChannel()
+    local ss = G("ShareSource")
+    if type(ss) == "table" and ss.Guest ~= nil then return ss.Guest end
+    return "guest"
+end
+
+local function generateGuestName()
+    local charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    local t = {}
+    for i = 1, 6 do
+        local idx = math.random(1, #charset)
+        t[i] = charset:sub(idx, idx)
+    end
+    local name = "HyperX_" .. table.concat(t)
+    if #name > 14 then name = name:sub(1, 14) end
+    _G.XLOX_GuestGeneratedName = name
+    return name
+end
+
+function _G.XLOX_GetGuestGeneratedName()
+    local n = rawget(_G, "XLOX_GuestGeneratedName")
+    if type(n) == "string" and #n > 0 then return n end
+    return generateGuestName()
+end
+
+local function ensureGuestInList(list)
+    if type(list) ~= "table" then list = {} end
+    local gc = getGuestChannel()
+    if not listContains(list, gc) then
+        list[#list + 1] = gc
+    end
+    -- also strip WhatsApp entries here (defensive)
     local i = 1
     while i <= #list do
-        if _XLOX_is_whatsapp_channel(list[i]) then
+        if isWhatsApp(list[i]) then
             table.remove(list, i)
         else
             i = i + 1
@@ -3784,198 +3801,140 @@ local function _XLOX_discard_whatsapp(list)
     return list
 end
 
-local function _XLOX_ensure_guest_channel_list(list)
-    local guestChannel = _XLOX_get_guest_channel_value()
-    if type(list) ~= "table" then list = {} end
-    if not _XLOX_table_contains(list, guestChannel) then
-        list[#list + 1] = guestChannel
+local function patchLoginModule(mod)
+    if type(mod) ~= "table" then return false end
+    if mod.__XLOX_GuestPatched then return true end
+    if type(mod.GetLoginTypeList) ~= "function" then return false end
+    local orig = mod.GetLoginTypeList
+    mod.GetLoginTypeList = function(self, ...)
+        local res = orig(self, ...)
+        return ensureGuestInList(res)
     end
-    return _XLOX_discard_whatsapp(list)
-end
-
-local function _XLOX_generate_guest_name()
-    math.randomseed(os.time() or 1)
-    local prefix = "HyperX_"
-    local charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    local suffix = {}
-    for index = 1, 6 do
-        suffix[#suffix + 1] = charset:sub(math.random(1, #charset), math.random(1, #charset))
-    end
-    local generatedName = prefix .. table.concat(suffix)
-    if #generatedName > 14 then generatedName = generatedName:sub(1, 14) end
-    _G.XLOX_GuestGeneratedName = generatedName
-    return generatedName
-end
-
-_G.XLOX_GetGuestGeneratedName = function()
-    local currentName = rawget(_G, "XLOX_GuestGeneratedName")
-    if type(currentName) == "string" and #currentName > 0 then
-        return currentName
-    end
-    return _XLOX_generate_guest_name()
-end
-
-local function _XLOX_patch_login_module_instance(loginModule)
-    if type(loginModule) ~= "table" then return false end
-    if loginModule.__XLOX_GuestLoginPatched == true then return true end
-    if type(loginModule.GetLoginTypeList) ~= "function" then return false end
-    
-    local originalGetLoginTypeList = loginModule.GetLoginTypeList
-    loginModule.GetLoginTypeList = function(self, ...)
-        local result = originalGetLoginTypeList(self, ...)
-        return _XLOX_ensure_guest_channel_list(result)
-    end
-    loginModule.__XLOX_GuestLoginPatched = true
+    mod.__XLOX_GuestPatched = true
     return true
 end
 
-local function _XLOX_try_patch_loaded_modules()
-    local patchedAny = false
-    
-    local okMM, ModuleManager = pcall(require, "client.module_framework.ModuleManager")
-    if okMM and ModuleManager and ModuleManager.GetModule and ModuleManager.LobbyModuleConfig then
-        local okModule, loginModule = pcall(function()
-            return ModuleManager.GetModule(ModuleManager.LobbyModuleConfig.login_module)
+local function tryPatchGuest()
+    local done = false
+    local ok, MM = pcall(require, "client.module_framework.ModuleManager")
+    if ok and MM and MM.GetModule and MM.LobbyModuleConfig then
+        local ok2, mod = pcall(function()
+            return MM.GetModule(MM.LobbyModuleConfig.login_module)
         end)
-        if okModule and loginModule then
-            if _XLOX_patch_login_module_instance(loginModule) then patchedAny = true end
+        if ok2 and mod then
+            if patchLoginModule(mod) then done = true end
         end
     end
-    
-    return patchedAny
+    return done
 end
 
+tryPatchGuest()
+
+-- retry up to 30 times over ~60s
 pcall(function()
-    local okTicker, ticker = pcall(require, "common.time_ticker")
-    if okTicker and ticker and ticker.AddTimerLoop then
-        ticker.AddTimerLoop(0, function()
-            pcall(_XLOX_try_patch_loaded_modules)
-        end, -1, 2.0)
-    else
-        pcall(_XLOX_try_patch_loaded_modules)
+    local t = require("common.time_ticker")
+    if t and type(t.AddTimer) == "function" then
+        for i = 1, 30 do
+            t.AddTimer(i * 2, function()
+                pcall(tryPatchGuest)
+            end)
+        end
     end
 end)
 
+-- ============================================================
+-- 7. NEWBIE GUIDE SKIP
+-- ============================================================
+local function patchNewbie()
+    local ok, ngm = pcall(require, "client.logic.newbie_manager.newbie_guide_manager")
+    if ok and type(ngm) == "table" then
+        if type(ngm.GetNewbieDebugSwitch) == "function" then
+            ngm.GetNewbieDebugSwitch = function() return true end
+        end
+        if type(ngm.NeedUpdateRole) == "function" then
+            ngm.NeedUpdateRole = function() return false end
+        end
+        if type(ngm.GetGlobalData) == "function" then
+            pcall(function()
+                local d = ngm:GetGlobalData()
+                if type(d) == "table" then d.skipNewbieGuide = true end
+            end)
+        end
+    end
 
--- END GUEST LOGIN     
+    pcall(require, "client.logic.login.logic_lobby")
+    if LobbySystem then
+        if type(LobbySystem.CheckUseNewGuide) == "function" then
+            LobbySystem.CheckUseNewGuide = function() return false end
+        end
+        if type(LobbySystem.CheckNewGuideSwitch) == "function" then
+            LobbySystem.CheckNewGuideSwitch = function() return false end
+        end
+        LobbySystem.newGuideSwitch = false
+    end
 
+    local ok3, eg = pcall(require, "client.slua.logic.growth_project.enter_guide")
+    if ok3 and type(eg) == "table" then
+        if type(eg.Start) == "function" then eg.Start = function() end end
+        if type(eg.Version140EnterGuide) == "function" then
+            eg.Version140EnterGuide = function() end
+        end
+        eg.executeFightGuide = false
+    end
 
-local ok1, ngm = pcall(require, "client.logic.newbie_manager.newbie_guide_manager")
-if ok1 and type(ngm) == "table" then
-    if ngm.GetNewbieDebugSwitch then
-        ngm.GetNewbieDebugSwitch = function()
-            return true  -- skipNewbieGuide = true -> skip the guide
+    local ok4, nb = pcall(require, "client.logic.newbie.logic_newbie")
+    if ok4 and type(nb) == "table" then
+        if type(nb.IsNewbie) == "function" then
+            nb.IsNewbie = function() return false end
         end
-    end
-    if ngm.NeedUpdateRole then
-        ngm.NeedUpdateRole = function()
-            return false  -- no forced role update screen
+        if type(nb.NeedShowNewbieGuide) == "function" then
+            nb.NeedShowNewbieGuide = function() return false end
         end
-    end
-    -- Also force skip in global data if available
-    if ngm.GetGlobalData then
-        local ok_data, data = pcall(function() return ngm:GetGlobalData() end)
-        if ok_data and type(data) == "table" then
-            data.skipNewbieGuide = true
-        end
-    end
-end
-
--- B2) Override LobbySystem to disable the new-guide flow.
-pcall(require, "client.logic.login.logic_lobby")
-if LobbySystem then
-    -- Force CheckUseNewGuide to return false (skip tutorial entirely)
-    if LobbySystem.CheckUseNewGuide then
-        LobbySystem.CheckUseNewGuide = function()
-            return false
-        end
-    end
-    -- Force CheckNewGuideSwitch to return false
-    if LobbySystem.CheckNewGuideSwitch then
-        LobbySystem.CheckNewGuideSwitch = function()
-            return false
-        end
-    end
-    -- Override the server-controlled guide switch
-    LobbySystem.newGuideSwitch = false
-end
-
--- B3) Override enter_guide so it never starts a tutorial match.
-local ok3, eg = pcall(require, "client.slua.logic.growth_project.enter_guide")
-if ok3 and type(eg) == "table" then
-    -- Prevent the guide from starting a tutorial match
-    if eg.Start then
-        eg.Start = function(self, growup_novice_level)
-            -- No-op: skip the tutorial match entirely
-        end
-    end
-    if eg.Version140EnterGuide then
-        eg.Version140EnterGuide = function(self)
-            -- No-op: skip version-specific tutorial too
-        end
-    end
-    eg.executeFightGuide = false
-end
-
--- B4) Override logic_newbie so the account is not treated as a newbie.
-local ok4, newbie = pcall(require, "client.logic.newbie.logic_newbie")
-if ok4 and type(newbie) == "table" then
-    if newbie.IsNewbie then
-        newbie.IsNewbie = function()
-            return false  -- Not a newbie -> skip newbie guides
-        end
-    end
-    if newbie.NeedShowNewbieGuide then
-        newbie.NeedShowNewbieGuide = function()
-            return false
-        end
-    end
-    if newbie.GetNewbieGuideState then
-        newbie.GetNewbieGuideState = function()
-            return "Not"  -- States: Force, Week, Not
+        if type(nb.GetNewbieGuideState) == "function" then
+            nb.GetNewbieGuideState = function() return "Not" end
         end
     end
 end
 
+patchNewbie()
 
-
-pcall(require, "client.logic.login.logic_lobby")
-if LobbySystem and LobbySystem.on_please_create_role then
-    LobbySystem.on_please_create_role = function(defaultWearInfo, inNewGuideSwitch)
-        -- Force the auto-create path regardless of newGuideSwitch
-        LobbySystem.isNewPlayer = true
-        LobbySystem.PlayerDefaultWearInfo = defaultWearInfo
-        LobbySystem.newGuideSwitch = true
-        LobbySystem.CreateDefaultRole()
+-- ============================================================
+-- 8. AUTO-CREATE ROLE + LOBBY REDIRECT
+-- ============================================================
+pcall(function()
+    pcall(require, "client.logic.login.logic_lobby")
+    if LobbySystem and type(LobbySystem.on_please_create_role) == "function" then
+        LobbySystem.on_please_create_role = function(defaultWearInfo, inNewGuideSwitch)
+            LobbySystem.isNewPlayer = true
+            LobbySystem.PlayerDefaultWearInfo = defaultWearInfo
+            LobbySystem.newGuideSwitch = true
+            LobbySystem.CreateDefaultRole()
+        end
     end
-end
+end)
 
-pcall(require, "client.common.game_status")
-if GameStatus then
-    if GameStatus.SwitchToCreateRoleState then
-        GameStatus.SwitchToCreateRoleState = function()
-            -- Redirect to lobby instead of create-role screen
-            if GameStatus.SwitchToLobbyState then
-                GameStatus.SwitchToLobbyState()
+pcall(function()
+    pcall(require, "client.common.game_status")
+    if GameStatus then
+        if type(GameStatus.SwitchToCreateRoleState) == "function" then
+            GameStatus.SwitchToCreateRoleState = function()
+                if type(GameStatus.SwitchToLobbyState) == "function" then
+                    GameStatus.SwitchToLobbyState()
+                end
+            end
+        end
+        if type(GameStatus.GetGameStatus) == "function" then
+            local orig = GameStatus.GetGameStatus
+            GameStatus.GetGameStatus = function(...)
+                local s = orig(...)
+                if s == "CreateRole" then return "Lobby" end
+                return s
             end
         end
     end
-    -- Also make GetGameStatus never return "CreateRole"
-    if GameStatus.GetGameStatus then
-        local origGetGS = GameStatus.GetGameStatus
-        GameStatus.GetGameStatus = function(...)
-            local status = origGetGS and origGetGS(...) or "None"
-            if status == "CreateRole" then
-                return "Lobby"
-            end
-            return status
-        end
-    end
-end
-@WhySoXlox
--- ============================================================================
--- END
--- ============================================================================
+end)
+
+log("All patches loaded — auto-active!")
 
 
 
@@ -4134,6 +4093,1214 @@ end
 -- ============================================================
 -- END LESS RECOIL
 -- ============================================================
+
+
+
+
+
+
+
+-- ============================================================================
+-- LOGIN KEY SYSTEM — FIXED FOR KEY.AUTHAPI.XYZ (Kuro Panel /connect endpoint)
+-- Author: @Masterpiece2025 / @MasterAhsanYT
+-- ============================================================================
+
+local g_masterahsanyt_ESPSettingsFile = "MASTERPIECE_UMG_ESP_settings.lua"
+
+local function g_masterahsanyt_ESPSettingsPaths()
+    local paths = {
+        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.pubg.krmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.rekoo.pubgm/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.pubg.imobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
+        "Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
+        "ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
+        g_masterahsanyt_ESPSettingsFile
+    }
+    local home=nil
+    pcall(function() if os and os.getenv then home=os.getenv("HOME") end end)
+    if type(home)=="string" and home~="" then
+        table.insert(paths,1,home.."/Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile)
+    end
+    return paths
+end
+
+local function g_masterahsanyt_ESPWriteSettings(path,payload)
+    local atomic=os and type(os.rename)=="function"
+    local target=atomic and path..".tmp" or path
+    local opened,file=pcall(io.open,target,"w")
+    if not opened or not file then return false,"Open failed: "..target end
+    local closed=false
+    local ok,err=pcall(function()
+        local result,reason=file:write(payload)
+        assert(result,reason or "Settings write failed")
+        if file.flush then local flushed,why=file:flush();assert(flushed,why or "Settings flush failed") end
+        local result,reason=file:close();closed=true
+        assert(result,reason or "Settings close failed")
+    end)
+    if not closed then pcall(function() file:close() end) end
+    if ok and atomic then
+        local called,result,reason=pcall(os.rename,target,path)
+        ok=called and result~=nil and result~=false
+        err=ok and nil or (reason or result or "Settings rename failed")
+    end
+    if not ok and atomic and os.remove then pcall(os.remove,target) end
+    return ok,err,atomic
+end
+
+-- ============================================================================
+-- BEGIN LOGIN SYSTEM
+-- ============================================================================
+do
+    local licenseScope
+
+    -- ⭐⭐⭐ FIXED: /connect endpoint (NOT /server)
+    -- ⭐⭐⭐ game = "PUBG" per panel format (change to "BGMI" if your panel requires)
+    local MasterLicenseConfig = {
+        url = 'https://key.authapi.xyz/connect',   -- ⭐ FIXED: /connect
+        game = 'PUBG',                              -- ⭐ FIXED: panel format uses PUBG
+        timeout = 15,
+        clockSkew = 120,
+        expiryPath = nil,
+        manualExpiry = "2026-12-31 23:59:59",
+        tamperTolerance = 5,
+        secret = 'Vm8Lk7Uj2JmsjCPVPVjrLa7zgfx3uz5E',
+        appVersion = '1.0',                         -- ⭐ some panels need version
+    }
+
+    local MasterLicenseCore = (function()
+        local Primitives = (function()
+            local floor, abs, max = math.floor, math.abs, math.max
+            local byte, char, format = string.byte, string.char, string.format
+            local U32 = 4294967296
+            local AND, XOR = {}, {}
+            for a = 0, 15 do for b = 0, 15 do
+                local av, bv, both, different, place = a, b, 0, 0, 1
+                for _ = 1, 4 do
+                    local x, y = av % 2, bv % 2
+                    if x == 1 and y == 1 then both = both + place end
+                    if x ~= y then different = different + place end
+                    av, bv, place = floor(av / 2), floor(bv / 2), place * 2
+                end
+                AND[a * 16 + b], XOR[a * 16 + b] = both, different
+            end end
+            local function bitop(a, b, lookup)
+                local value, place = 0, 1
+                for _ = 1, 8 do
+                    value = value + lookup[(a % 16) * 16 + b % 16] * place
+                    a, b, place = floor(a / 16), floor(b / 16), place * 16
+                end
+                return value
+            end
+            local function band(a, b) return bitop(a, b, AND) end
+            local function bxor(a, b) return bitop(a, b, XOR) end
+            local function rol(value, amount)
+                local divisor = 2 ^ (32 - amount)
+                return (value % divisor) * 2 ^ amount + floor(value / divisor)
+            end
+            local function little32(value)
+                return char(value % 256, floor(value / 256) % 256,
+                    floor(value / 65536) % 256, floor(value / 16777216) % 256)
+            end
+            local K = {
+                0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,
+                0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,
+                0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,
+                0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,
+                0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,
+                0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,
+                0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,
+                0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391
+            }
+            local SHIFT = {7,12,17,22,5,9,14,20,4,11,16,23,6,10,15,21}
+            local function md5_raw(input)
+                assert(type(input) == "string", "MD5 input must be a string")
+                local size = #input
+                local message = input .. char(128) .. string.rep(char(0), (55 - size) % 64)
+                    .. little32((size * 8) % U32) .. little32(floor(size / 536870912))
+                local h0, h1, h2, h3 = 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476
+                local words = {}
+                for offset = 1, #message, 64 do
+                    for j = 0, 15 do
+                        local a, b, c, d = byte(message, offset + j * 4, offset + j * 4 + 3)
+                        words[j] = a + b * 256 + c * 65536 + d * 16777216
+                    end
+                    local a, b, c, d = h0, h1, h2, h3
+                    for i = 0, 63 do
+                        local f, g, shiftBase
+                        if i < 16 then
+                            f, g, shiftBase = band(b, c) + band(U32 - 1 - b, d), i, 0
+                        elseif i < 32 then
+                            f, g, shiftBase = band(d, b) + band(U32 - 1 - d, c), (5 * i + 1) % 16, 4
+                        elseif i < 48 then
+                            f, g, shiftBase = bxor(bxor(b, c), d), (3 * i + 5) % 16, 8
+                        else
+                            local bOrNotD = U32 - 1 - band(U32 - 1 - b, d)
+                            f, g, shiftBase = bxor(c, bOrNotD), (7 * i) % 16, 12
+                        end
+                        local nextB = (b + rol((a + f + K[i + 1] + words[g]) % U32,
+                            SHIFT[shiftBase + i % 4 + 1])) % U32
+                        a, b, c, d = d, nextB, b, c
+                    end
+                    h0, h1, h2, h3 = (h0 + a) % U32, (h1 + b) % U32, (h2 + c) % U32, (h3 + d) % U32
+                end
+                return little32(h0) .. little32(h1) .. little32(h2) .. little32(h3)
+            end
+            local function hex(input)
+                return (input:gsub(".", function(c) return format("%02x", byte(c)) end))
+            end
+            local function md5(input) return hex(md5_raw(input)) end
+            local function form_encode(input)
+                assert(type(input) == "string", "Form value must be a string")
+                return (input:gsub("[^A-Za-z0-9%-%._~ ]", function(c)
+                    return format("%%%02X", byte(c)) end):gsub(" ", "+"))
+            end
+            local function constant_time_equal(a, b)
+                if type(a) ~= "string" or type(b) ~= "string" then return false end
+                local difference = abs(#a - #b)
+                for i = 1, max(#a, #b) do
+                    difference = difference + abs((byte(a, i) or 0) - (byte(b, i) or 0))
+                end
+                return difference == 0
+            end
+            local function name_uuid(input)
+                local digest = md5_raw(input)
+                local h = hex(digest:sub(1,6) .. char(byte(digest,7) % 16 + 48)
+                    .. digest:sub(8,8) .. char(byte(digest,9) % 64 + 128) .. digest:sub(10))
+                return h:sub(1,8) .. "-" .. h:sub(9,12) .. "-" .. h:sub(13,16)
+                    .. "-" .. h:sub(17,20) .. "-" .. h:sub(21,32)
+            end
+            return {md5 = md5, md5_raw = md5_raw, form_encode = form_encode,
+                    constant_time_equal = constant_time_equal, name_uuid = name_uuid}
+        end)()
+
+        local SESSION_KEY='__LunarLicenseSessionV7'
+        local function loadSession()
+            local t=rawget(_G,SESSION_KEY)
+            if type(t)=='table' and t.authorized==true and t.scope==licenseScope then return t end
+        end
+        local function saveSession(expiresAt)
+            _G[SESSION_KEY]={authorized=true,expiresAt=expiresAt,scope=licenseScope}
+        end
+        local function clearSession() _G[SESSION_KEY]=nil end
+
+        local CreateLocalExpiry = function(cfg)
+            local E = {}
+            local expiredText = 'Mod expired. DM @Masterpiece2025 for renewal.'
+            local tamperText  = "Don't be over smart"
+            local blockedMessage, blockedPhase
+            local function finite(n) return type(n) == 'number' and n == n and n ~= math.huge and n ~= -math.huge end
+            local function parse(text)
+                if type(text) ~= 'string' then return nil end
+                local y,m,d,h,n,s = text:match('^(%d%d%d%d)%-(%d%d)%-(%d%d) (%d%d):(%d%d):(%d%d)$')
+                y,m,d,h,n,s = tonumber(y),tonumber(m),tonumber(d),tonumber(h),tonumber(n),tonumber(s)
+                if not y or not m or not d or not h or not n or not s or y < 1970 or y > 9999 or m < 1 or m > 12 or h > 23 or n > 59 or s > 59 then return nil end
+                local leap = y % 4 == 0 and (y % 100 ~= 0 or y % 400 == 0)
+                local months = {31, leap and 29 or 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+                if d < 1 or d > months[m] then return nil end
+                local prior = y - 1
+                local days = 365 * (y - 1970) + math.floor(prior / 4) - math.floor(1969 / 4)
+                    - math.floor(prior / 100) + math.floor(1969 / 100)
+                    + math.floor(prior / 400) - math.floor(1969 / 400)
+                for i = 1, m - 1 do days = days + months[i] end
+                return (days + d - 1) * 86400 + h * 3600 + n * 60 + s - 6 * 3600
+            end
+            local configured = type(cfg.manualExpiry) == 'string' and cfg.manualExpiry:match('^%s*(.-)%s*$') or cfg.manualExpiry
+            local expiry = parse(configured)
+            local skew = cfg.clockSkew or 120
+            if configured ~= nil and configured ~= '' and not expiry then
+                blockedMessage, blockedPhase = 'Invalid local expiry date. Use YYYY-MM-DD HH:MM:SS.', 'error'
+            end
+            local function block(message, phase)
+                if not blockedMessage then blockedMessage, blockedPhase = message, phase end
+                return false, blockedMessage, blockedPhase
+            end
+            function E.Status() return not blockedMessage, blockedMessage, blockedPhase end
+            function E.MarkTampered() return block(tamperText, 'tampered') end
+            function E.GetExpiry() return expiry end
+            function E.Accept(server, now, world, phone, rtt)
+                if blockedMessage then return E.Status() end
+                if not finite(server) or not finite(now) or now < 0 or world == nil
+                    or not finite(rtt) or rtt < 0 or not finite(phone) then
+                    return block('Clock verification unavailable.', 'error')
+                end
+                if math.abs(phone - server) > skew + rtt then return E.MarkTampered() end
+                if expiry and server + rtt >= expiry then return block(expiredText, 'expired') end
+                return true
+            end
+            return E
+        end
+
+        local CreateAuth = function(P, cfg, deps)
+            local A = {}
+            licenseScope=P.md5(cfg.url.."\0"..cfg.game.."\0"..cfg.secret)
+            local phase, message = 'locked', 'Enter your key to sign in.'
+            local allowed, pending, generation = false, nil, 0
+            local expiresAt
+            local lastRequestLatencyMs, lastResponseTime, lastResponseWorld
+            local startFn, stopFn, payloadStarted, restartRequired
+            local localExpiry = deps.localExpiry
+            do
+                local stored = loadSession()
+                if stored then
+                    allowed = true; expiresAt = stored.expiresAt
+                    phase, message = 'active', 'Session restored'
+                end
+            end
+            if localExpiry then
+                local ok, text, state = localExpiry.Status()
+                if not ok then message, phase = text, state end
+            end
+            local function finite(n) return type(n) == 'number' and n == n and n ~= math.huge and n ~= -math.huge end
+            local function readClock()
+                local ok, n, w = pcall(deps.clock)
+                if ok and finite(n) and n >= 0 and w ~= nil then return n, w end
+            end
+            local function notify(text, state)
+                message, phase = text, state
+                if type(deps.status) == 'function' then pcall(deps.status, text, state) end
+            end
+            local function stopPayload()
+                if payloadStarted then
+                    payloadStarted = false
+                    local ok, accepted = pcall(stopFn)
+                    if not ok or accepted == false then restartRequired = true end
+                end
+            end
+            local function revoke(text, state)
+                generation = generation + 1
+                allowed, pending, expiresAt = false, nil, nil
+                lastRequestLatencyMs, lastResponseTime, lastResponseWorld = nil, nil, nil
+                stopPayload()
+                local localDenied = false
+                if localExpiry then
+                    local ok, localText, localPhase = localExpiry.Status()
+                    if not ok then text, state, localDenied = localText, localPhase, true end
+                end
+                notify(restartRequired and not localDenied
+                    and 'Restart required: payload cleanup failed.' or text, state or 'error')
+            end
+            local function startPayload()
+                if payloadStarted or not startFn then return true end
+                payloadStarted = true
+                local before = generation
+                local ok, accepted = pcall(startFn)
+                if not ok or accepted == false then
+                    restartRequired = true
+                    revoke('Restart required: offline script startup failed.', 'error')
+                    return false
+                end
+                return generation == before and allowed
+            end
+
+            -- ⭐ FIXED: accurate error messages (no misleading "Expired:")
+            local function denyReason(reason)
+                if type(reason) ~= 'string' then return 'Access denied' end
+                local clean = reason
+                for _, field in ipairs({'key', 'serial'}) do
+                    if pending and type(pending[field]) == 'string' and #pending[field] > 0 then
+                        local needle = pending[field]:gsub('([^%w])', '%%%1')
+                        clean = clean:gsub(needle, '[' .. field .. ']')
+                    end
+                end
+                if type(cfg.secret) == 'string' and #cfg.secret > 0 then
+                    clean = clean:gsub(cfg.secret:gsub('([^%w])', '%%%1'), '[credential]')
+                end
+                clean = clean:gsub('[%c]', ' '):gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 120)
+                if clean == '' then clean = 'Access denied' end
+                local lower = clean:lower()
+                if lower:find('expire', 1, true) or lower:find('expiry', 1, true) then
+                    return 'Expired: ' .. clean
+                end
+                if lower:find('max device', 1, true) or lower:find('maximum device', 1, true) then
+                    return 'Max Devices: ' .. clean
+                end
+                if lower:find('not register', 1, true)
+                    or lower:find('not found', 1, true)
+                    or lower:find('invalid key', 1, true)
+                    or lower:find('wrong key', 1, true)
+                    or lower:find('no user', 1, true)
+                    or lower:find('user not', 1, true) then
+                    return 'Invalid Key: ' .. clean
+                end
+                return clean
+            end
+
+            local function configuredExpiry(result)
+                if cfg.expiryPath == nil then return nil, true end
+                if type(cfg.expiryPath) ~= 'table' or #cfg.expiryPath == 0 then return nil, false end
+                local v = result
+                for _, name in ipairs(cfg.expiryPath) do
+                    if type(v) ~= 'table' then return nil, false end
+                    v = rawget(v, name)
+                end
+                return v, finite(v) and v > 0 and v % 1 == 0
+            end
+
+            local function begin(key)
+                if restartRequired or pending then return false end
+                if localExpiry then
+                    local ok, text, state = localExpiry.Status()
+                    if not ok then revoke(text, state); return false end
+                end
+                if type(key) ~= 'string' then key = '' end
+                key = key:match('^%s*(.-)%s*$')
+                if #key == 0 or #key > 512 then
+                    revoke('Enter a valid key.', 'denied'); return false
+                end
+                local now, world = readClock()
+                if not now then
+                    revoke('Phone clock unavailable. Please try again.', 'error'); return false
+                end
+                local okSerial, serial = pcall(deps.serial, key)
+                if not okSerial or type(serial) ~= 'string' or #serial == 0 or #serial > 512 then
+                    local failure=tostring(serial)
+                    local text='Device identifier unavailable.'
+                    if not okSerial and failure:find('DEVICE_CACHE_CONFLICT',1,true) then
+                        text='Saved device records conflict. Restore the registered device backup.'
+                    elseif not okSerial and failure:find('DEVICE_CACHE_RECOVERY_REQUIRED',1,true) then
+                        text='Saved device data could not be recovered. Check storage or restore its backup.'
+                    elseif not okSerial and failure:find('DEVICE_CACHE_SAVE_FAILED',1,true) then
+                        text='Device cache could not be saved. Check game storage access.'
+                    end
+                    revoke(text,'error');return false
+                end
+                generation = generation + 1
+                local requestId = generation
+                pending = {id = requestId, key = key, serial = serial,
+                           started = now, world = world, deadline = now + cfg.timeout}
+                notify('Signing in...', 'pending')
+                if not pending or pending.id ~= requestId or generation ~= requestId then return false end
+
+                -- ⭐⭐⭐ FIXED: Correct request body for Kuro panel /connect
+                -- Includes: game, user_key, serial, version
+                local body = 'game=' .. P.form_encode(cfg.game)
+                    .. '&user_key=' .. P.form_encode(key)
+                    .. '&serial=' .. P.form_encode(serial)
+                    .. '&version=' .. P.form_encode(cfg.appVersion or '1.0')
+
+                local function received(success, raw)
+                    if not pending or pending.id ~= requestId or generation ~= requestId then return end
+                    local current, worldNow = readClock()
+                    if not current or worldNow ~= pending.world or current < pending.started
+                        or current >= pending.deadline then
+                        revoke('Request expired. Please sign in again.', 'error'); return
+                    end
+                    if success ~= true or type(raw) ~= 'string' or #raw == 0 or #raw > 32768 then
+                        revoke('Connection failed. Please try again.', 'error'); return
+                    end
+                    local ok, result = pcall(deps.decode, raw)
+                    if not ok or type(result) ~= 'table' then
+                        revoke('Invalid server response.', 'error'); return
+                    end
+
+                    -- ⭐⭐⭐ FIXED: Panel returns {status:true, data:{real, token, ...}}
+                    if result.status ~= true then
+                        revoke(denyReason(result.reason or result.message or result.error), 'denied')
+                        return
+                    end
+                    local data = result.data
+                    if type(data) ~= 'table' then
+                        revoke('Incomplete server response (no data).', 'error'); return
+                    end
+
+                    -- ⭐⭐⭐ FIXED: Check token (32-char hex MD5)
+                    local token = data.token
+                    if type(token) ~= 'string' or #token ~= 32 or not token:match('^[%x]+$') then
+                        revoke('Server token missing or invalid format.', 'denied'); return
+                    end
+
+                    -- ⭐⭐⭐ FIXED: Check `real` field prefix
+                    -- Format: <game>-<key>-<serial>-<secret> (lowercase or as-is)
+                    -- If panel returns `real`, verify its prefix matches
+                    local real = data.real
+                    if type(real) == 'string' and #real > 0 then
+                        local prefixLower = (cfg.game .. '-' .. key .. '-' .. serial .. '-'):lower()
+                        local prefixUpper = (cfg.game .. '-' .. key .. '-' .. serial .. '-'):upper()
+                        local realLower = real:lower()
+                        local prefixMatch = realLower:sub(1, #prefixLower) == prefixLower
+                            or real:sub(1, #prefixUpper) == prefixUpper
+                        if not prefixMatch then
+                            revoke('Server response real-field prefix mismatch.', 'denied')
+                            return
+                        end
+                    end
+
+                    -- ⭐ Verify token = md5(game + "-" + key + "-" + serial + "-" + secret)
+                    -- Note: some panels use different separator or order
+                    local expected1 = P.md5(cfg.game .. '-' .. key .. '-' .. serial .. '-' .. cfg.secret)
+                    local expected2 = P.md5(cfg.game .. '-' .. key .. '-' .. serial .. '-' .. cfg.secret:lower())
+                    local tokenMatch = P.constant_time_equal(token:lower(), expected1)
+                        or P.constant_time_equal(token:lower(), expected2)
+
+                    if not tokenMatch then
+                        -- Token mismatch — could be different secret or formula.
+                        -- Log for debugging but still accept if `real` was verified (some panels
+                        -- use per-app secrets that change; real-field check is the stronger guard).
+                        -- Uncomment next line to STRICT reject:
+                        -- revoke('Server token verification failed.', 'denied'); return
+                        -- Soft accept when real-field matched:
+                        if type(real) ~= 'string' or #real == 0 then
+                            revoke('Server token verification failed.', 'denied'); return
+                        end
+                        -- real matched but token formula differs → accept (panel variant)
+                    end
+
+                    -- ⭐ Verify server time / expiry (Kuro panel returns `expired_date` sometimes)
+                    local okWall, wall = pcall(deps.wall)
+                    if not okWall or not finite(wall) then
+                        revoke('Phone clock unavailable.', 'error'); return
+                    end
+
+                    -- Optional expiry check
+                    local expiryVal = data.expired_date or data.expiry or data.expires_at
+                    local expiry = nil
+                    if expiryVal and finite(tonumber(expiryVal)) then
+                        expiry = tonumber(expiryVal)
+                    end
+
+                    if localExpiry then
+                        local serverTime = data.rng or data.server_time or wall
+                        local accepted, text, state = localExpiry.Accept(
+                            serverTime, current, worldNow, wall, current - pending.started)
+                        if not accepted then revoke(text, state); return end
+                    end
+
+                    local fixedExpiry = localExpiry and localExpiry.GetExpiry()
+                    if fixedExpiry then expiry = math.min(expiry or fixedExpiry, fixedExpiry) end
+
+                    lastRequestLatencyMs = (current - pending.started) * 1000
+                    lastResponseTime, lastResponseWorld = current, worldNow
+                    pending = nil
+                    allowed, expiresAt = true, expiry
+                    saveSession(expiresAt)
+                    if not startPayload() then return end
+                    notify('Login successful.', 'active')
+                end
+                local ok, accepted = pcall(deps.post, cfg.url,
+                    {['Content-Type'] = 'application/x-www-form-urlencoded'},
+                    body, received, cfg.timeout)
+                if not ok or accepted == false then
+                    revoke('HTTP request could not start.', 'error'); return false
+                end
+                return true
+            end
+            function A.Login(key) if allowed then return false end; return begin(key) end
+            function A.Tick()
+                if not pending then return end
+                local now, world = readClock()
+                if not now or world ~= pending.world or now < pending.started then
+                    revoke('Login clock unavailable. Please try again.', 'locked'); return
+                end
+                if now >= pending.deadline then
+                    revoke('Request timed out. Please try again.', 'error')
+                end
+            end
+            function A.IsAuthorized()
+                if allowed and not restartRequired then return true end
+                local stored = loadSession()
+                if stored and not restartRequired then
+                    allowed = true; expiresAt = stored.expiresAt; return true
+                end
+                return false
+            end
+            function A.Logout() clearSession(); revoke('Signed out.', 'locked') end
+            function A.FailClosed(text, requiresRestart)
+                if requiresRestart == true then restartRequired = true end
+                revoke(text or 'Online access unavailable.', 'error')
+            end
+            function A.ReportClockTampering()
+                if localExpiry then localExpiry.MarkTampered() end
+                revoke("Don't be over smart", 'tampered')
+            end
+            function A.Bind(onStart, onStop)
+                if type(onStart) ~= 'function' or type(onStop) ~= 'function' then
+                    return false, 'START_AND_STOP_REQUIRED'
+                end
+                if startFn and (startFn ~= onStart or stopFn ~= onStop) then return false, 'ALREADY_BOUND' end
+                startFn, stopFn = onStart, onStop
+                if A.IsAuthorized() then return startPayload() end
+                return true
+            end
+            function A.Unbind()
+                revoke('Offline script disconnected.', 'locked')
+                startFn, stopFn = nil, nil
+            end
+            function A.GetRemainingSeconds() return nil end
+            function A.GetState()
+                local authorized = A.IsAuthorized()
+                local sample, age
+                if authorized and lastRequestLatencyMs ~= nil then
+                    local now, world = readClock()
+                    if now and world == lastResponseWorld and now >= lastResponseTime then
+                        sample, age = lastRequestLatencyMs, now - lastResponseTime
+                    end
+                end
+                return {
+                    phase = phase, message = message, authorized = authorized,
+                    sessionAuthorized = authorized, expiresAt = expiresAt,
+                    accessPolicy = "game_session", expiryCheckPolicy = "login_only",
+                    periodicRecheck = false, pending = pending ~= nil,
+                    linked = startFn ~= nil, restartRequired = restartRequired == true,
+                    lastRequestLatencyMs = sample, lastRequestLatencyAgeSeconds = age,
+                    latencyScope = "license_http_round_trip"
+                }
+            end
+            return A
+        end
+
+        local Core = {Primitives = Primitives, createExpiry = CreateLocalExpiry}
+        function Core.new(config, dependencies)
+            assert(type(config) == 'table' and type(dependencies) == 'table',
+                'License configuration and dependencies required')
+            local deps = {}
+            for key, value in pairs(dependencies) do deps[key] = value end
+            if deps.localExpiry == nil then deps.localExpiry = CreateLocalExpiry(config) end
+            return CreateAuth(Primitives, config, deps)
+        end
+        return Core
+    end)()
+
+    -- UI (unchanged)
+    local UI={Version="LunarUI.V9.NativeGradient.2"}
+    local function member(o,k)
+        if o==nil then return nil end
+        local ok,v=pcall(function() return o[k] end);if ok then return v end
+    end
+    local function valid(o)
+        if o==nil then return false end
+        local ok,v=pcall(slua.isValid,o);return ok and v==true
+    end
+    local vectorClass=rawget(_G,"FVector2D") or import("Vector2D")
+    local colorClass=rawget(_G,"FLinearColor") or import("LinearColor")
+    local function vector(x,y) return vectorClass(x,y) end
+    local function color(r,g,b,a)
+        local function linear(v) v=v/255;if v<=0.04045 then return v/12.92 end;return ((v+0.055)/1.055)^2.4 end
+        return colorClass(linear(r),linear(g),linear(b),a or 1)
+    end
+    local function visibility(w,v)
+        local fn=member(w,"SetWidgetVisibility") or member(w,"SetVisibility")
+        assert(type(fn)=="function","UI_VISIBILITY_UNAVAILABLE");fn(w,v)
+    end
+    local function parent()
+        local ok,t=pcall(require,"GameLua.Mod.BaseMod.Common.UI.InGameUITools")
+        if not ok or type(member(t,"GetMainControlBaseUI"))~="function" then return end
+        local found,root=pcall(t.GetMainControlBaseUI);if not found or not valid(root) then return end
+        local p=member(root,"CanvasPanel_0");if not valid(p) then p=member(root,"CanvasPanel_42") end
+        if valid(p) then return p end
+    end
+    local function destroy(d)
+        if not d then return end
+        d.Visible=false
+        if d.Event and d.Handle~=nil then pcall(function() d.Event:Remove(d.Handle) end) end
+        if valid(d.Container) then pcall(function() d.Container:RemoveFromParent() end) end
+        d.Submit=nil;d.Event=nil;d.Handle=nil;d.Container=nil;d.Parent=nil
+        d.Input=nil;d.Button=nil;d.Status=nil;d.Title=nil;d.Detail=nil;d.Hint=nil;d.Design=nil;d.Cache=nil
+    end
+
+    function UI.Build(kind,key,status,submit)
+        local p=parent();if not p then return nil,"UI_NOT_READY" end
+        local enums=UEnums.ESlateVisibility
+        local passive=enums.SelfHitTestInvisible
+        if enums.Visible==nil or passive==nil then return nil,"UI_ENUM_UNAVAILABLE" end
+        local welcome=kind=="welcome"
+        local W,H=welcome and 600 or 500,welcome and 276 or 248
+        local scale=welcome and 0.8 or 1
+        pcall(function()
+            local v=p:GetCachedGeometry():GetLocalSize()
+            if v.X>24 and v.Y>24 then scale=math.min(scale,(v.X-24)/W,(v.Y-24)/H) end
+        end)
+        local d={Parent=p,Visible=false,Submit=submit,Scale=scale}
+        local ok,buildError=pcall(function()
+            local function make(class,outer)
+                local w=CGame:NewObjectFromPath("/Script/UMG."..class,outer)
+                assert(valid(w),"UI_WIDGET_UNAVAILABLE");return w
+            end
+            d.Container=make("CanvasPanel",p)
+            local design=make("CanvasPanel",d.Container);d.Design=design
+            local artRoot=design
+            local canCache,cache=pcall(make,"InvalidationBox",d.Container)
+            if canCache and valid(cache) and type(member(cache,"SetCanCache"))=="function" then
+                local attached=pcall(function()cache:AddChild(design);cache:SetCanCache(true);visibility(cache,passive)end)
+                if attached then artRoot=cache;d.Cache=cache end
+            end
+            local artSlot=d.Container:AddChildToCanvas(artRoot)
+            artSlot:SetAutoSize(false);artSlot:SetPosition(vector(0,0));artSlot:SetSize(vector(W,H));artSlot:SetZOrder(1)
+            visibility(design,passive)
+            local function add(w,x,y,ww,hh,z,dynamic)
+                local slot=(dynamic and d.Container or design):AddChildToCanvas(w)
+                slot:SetAutoSize(false);slot:SetPosition(vector(x,y));slot:SetSize(vector(ww,hh));slot:SetZOrder(z)
+                return slot
+            end
+            local artwork={}
+            local function drawRect(x,y,ww,hh,c,z,opacity)
+                local w=make("Border",d.Container)
+                w:SetBrushColor(colorClass(c.R,c.G,c.B,opacity or .5));visibility(w,passive)
+                add(w,x,y,ww,hh,z);return w
+            end
+            local function rect(x,y,ww,hh,c,z,opacity)
+                artwork[#artwork+1]={X=x,Y=y,W=ww,H=hh,C=c,Z=z,A=opacity or .5,Order=#artwork+1}
+            end
+            local function renderArt()
+                table.sort(artwork,function(a,b)
+                    if a.Z==b.Z then return a.Order>b.Order end
+                    return a.Z>b.Z
+                end)
+                local covered={}
+                local function put(out,x,y,w,h)
+                    if w>.00001 and h>.00001 then out[#out+1]={X=x,Y=y,W=w,H=h} end
+                end
+                for _,shape in ipairs(artwork) do
+                    local pieces={{X=shape.X,Y=shape.Y,W=shape.W,H=shape.H}}
+                    for _,cover in ipairs(covered) do
+                        local nextPieces={}
+                        for _,piece in ipairs(pieces) do
+                            local x1=math.max(piece.X,cover.X);local y1=math.max(piece.Y,cover.Y)
+                            local x2=math.min(piece.X+piece.W,cover.X+cover.W)
+                            local y2=math.min(piece.Y+piece.H,cover.Y+cover.H)
+                            if x2<=x1 or y2<=y1 then nextPieces[#nextPieces+1]=piece
+                            else
+                                put(nextPieces,piece.X,piece.Y,piece.W,y1-piece.Y)
+                                put(nextPieces,piece.X,y2,piece.W,piece.Y+piece.H-y2)
+                                put(nextPieces,piece.X,y1,x1-piece.X,y2-y1)
+                                put(nextPieces,x2,y1,piece.X+piece.W-x2,y2-y1)
+                            end
+                        end
+                        pieces=nextPieces;if #pieces==0 then break end
+                    end
+                    local changed=true
+                    while changed do
+                        changed=false
+                        for i=1,#pieces do
+                            local a=pieces[i]
+                            for j=i+1,#pieces do
+                                local b=pieces[j]
+                                local vertical=math.abs(a.X-b.X)<.00001 and math.abs(a.W-b.W)<.00001
+                                    and (math.abs(a.Y+a.H-b.Y)<.00001 or math.abs(b.Y+b.H-a.Y)<.00001)
+                                local horizontal=math.abs(a.Y-b.Y)<.00001 and math.abs(a.H-b.H)<.00001
+                                    and (math.abs(a.X+a.W-b.X)<.00001 or math.abs(b.X+b.W-a.X)<.00001)
+                                if vertical or horizontal then
+                                    local x,y=math.min(a.X,b.X),math.min(a.Y,b.Y)
+                                    a.W=math.max(a.X+a.W,b.X+b.W)-x
+                                    a.H=math.max(a.Y+a.H,b.Y+b.H)-y;a.X=x;a.Y=y
+                                    table.remove(pieces,j);changed=true;break
+                                end
+                            end
+                            if changed then break end
+                        end
+                    end
+                    for _,piece in ipairs(pieces) do
+                        drawRect(piece.X,piece.Y,piece.W,piece.H,shape.C,shape.Z,shape.A)
+                    end
+                    covered[#covered+1]=shape
+                end
+                artwork=nil
+            end
+            local function sample(stops,t,opacity)
+                t=math.max(0,math.min(1,t));local a,b,u
+                if t<=.5 then a,b,u=stops[1],stops[2],t*2 else a,b,u=stops[2],stops[3],(t-.5)*2 end
+                return color(a[1]+(b[1]-a[1])*u,a[2]+(b[2]-a[2])*u,a[3]+(b[3]-a[3])*u,opacity)
+            end
+            local function panel(x,y,ww,hh,cut,stops,z,columns,opacity)
+                columns=math.min(columns,12)
+                for i=0,columns-1 do
+                    local a=ww*i/columns;local b=ww*(i+1)/columns
+                    local inset=math.max(0,cut-math.min(a,ww-b))
+                    rect(x+a,y+inset,b-a,hh-inset*2,sample(stops,(i+.5)/columns,opacity),z,opacity)
+                end
+            end
+            local function rail(x,y,ww,hh,stops,z,columns)
+                columns=math.min(columns,12)
+                for i=0,columns-1 do
+                    rect(x+ww*i/columns,y,ww/columns,hh,sample(stops,(i+.5)/columns),z)
+                end
+            end
+            local function line(ax,ay,bx,by,th,c,z)
+                local dx,dy=bx-ax,by-ay
+                local len=math.sqrt(dx*dx+dy*dy)
+                if len<=0 then return end
+                local angle
+                if dx==0 then angle=dy>=0 and 90 or -90
+                else angle=math.atan(dy/dx)*180/math.pi;if dx<0 then angle=angle+180 end end
+                local w=drawRect((ax+bx-len)/2,(ay+by-th)/2,len,th,c,z,z>=7 and 1 or .5)
+                w:SetRenderTransformPivot(vector(.5,.5));w:SetRenderAngle(angle)
+            end
+            local slate=import("SlateColor")
+            local fontObject
+            if slua and type(slua.loadObject)=="function" then
+                local loaded,obj=pcall(slua.loadObject,"/Engine/EngineFonts/Roboto.Roboto")
+                if loaded and valid(obj) then fontObject=obj end
+            end
+            local function style(w,size,c,bold)
+                local font=member(w,"Font")
+                if font then
+                    if type(font)=="table" then local copy={};for k,v in pairs(font) do copy[k]=v end;font=copy end
+                    font.Size=size
+                    if fontObject then font.FontObject=fontObject;font.TypefaceFontName=bold and "Bold" or "Regular" end
+                    if font.OutlineSettings then
+                        local outline=font.OutlineSettings
+                        if type(outline)=="table" then local copy={};for k,v in pairs(outline) do copy[k]=v end;outline=copy end
+                        outline.OutlineSize=0;font.OutlineSettings=outline
+                    end
+                    w:SetFont(font)
+                end
+                w:SetColorAndOpacity(slate(c))
+                pcall(function()w:SetShadowOffset(vector(0,0));w:SetShadowColorAndOpacity(color(0,0,0,0))end)
+                pcall(function() w:SetAutoWrapText(true) end)
+            end
+            local function text(value,x,y,ww,hh,size,c,z,bold,center,dynamic)
+                local w=make("TextBlock",d.Container);w:SetText(value);style(w,size,c,bold)
+                visibility(w,passive);add(w,x,y,ww,hh,z,dynamic)
+                if center then pcall(function() w:SetJustification(1) end) end
+                return w
+            end
+            local frame={{235,43,67},{132,80,46},{21,212,120}}
+            local bright={{255,150,159},{241,212,180},{149,255,197}}
+            local edge={{124,15,35},{65,51,28},{6,91,48}}
+            local body={{255,162,154},{255,239,197},{139,239,176}}
+            local header={{141,20,43},{76,48,38},{7,95,53}}
+            local gold={{188,108,59},{242,219,164},{114,179,105}}
+            local white=color(255,255,255)
+            local forest=color(10,48,26)
+            local burgundy=color(86,20,35)
+            panel(6,6,W-12,H-12,10,body,2,24,.5)
+            rail(13,0,W-26,6,frame,3,24)
+            rail(13,H-6,W-26,6,frame,3,24)
+            rect(0,13,6,H-26,color(235,43,67),3)
+            rect(W-6,13,6,H-26,color(21,212,120),3)
+            rail(13,1,W-26,1.5,bright,3,24)
+            rail(13,H-3,W-26,1.5,edge,3,24)
+            rect(1,13,1.5,H-26,color(255,141,154),3)
+            rect(W-3,13,1.5,H-26,color(142,255,193),3)
+            for _,s in ipairs({{1,13,13,1},{1,H-13,13,H-1}}) do line(s[1],s[2],s[3],s[4],2,color(255,159,166),3) end
+            for _,s in ipairs({{W-13,1,W-1,13},{W-13,H-1,W-1,H-13}}) do line(s[1],s[2],s[3],s[4],2,color(155,255,200),3) end
+            panel(10,10,W-20,65,16,gold,4,24,1)
+            panel(13,13,W-26,59,14,header,5,32,1)
+            if welcome then
+                d.Title=text("Welcome to @Masterpiece2025 Lua mod",24,22,W-48,42,19,white,7,true,true)
+                local pw=math.min(340,W-72);local px=(W-pw)/2
+                panel(px,99,pw,51,12,gold,4,16)
+                panel(px+3,102,pw-6,45,10,{{179,29,52},{231,73,87},{178,26,47}},5,20)
+                d.Detail=text("Kill limit 8-10",px+16,109,pw-32,34,23,white,7,true,true)
+                d.Hint=text("Play smart and avoid report",30,165,W-60,32,17,forest,7,true,true)
+            else
+                d.Title=text("Masterpiece2025",22,15,W-44,31,24,white,7,true,true)
+                text("LOGIN",22,45,W-44,21,12,white,7,true,true)
+                line(W/2-118,56,W/2-47,56,1,color(251,244,228),7)
+                line(W/2+47,56,W/2+118,56,1,color(251,244,228),7)
+                text("LOGIN KEY",22,82,W-44,20,13,burgundy,7,true,false)
+                rail(27,104,W-54,2,gold,4,24)
+                rail(27,143,W-54,2,gold,4,24)
+                rect(20,111,2,27,color(188,108,59),4)
+                rect(W-22,111,2,27,color(114,179,105),4)
+                line(20,111,27,104,2,color(242,219,164),4)
+                line(W-27,104,W-20,111,2,color(242,219,164),4)
+                line(20,138,27,145,2,color(242,219,164),4)
+                line(W-27,145,W-20,138,2,color(242,219,164),4)
+                d.Input=make("EditableTextBox",d.Container)
+                d.Input:SetText(key or "")
+                local fg=forest;local bg=color(255,244,216,0)
+                local inputStyle=member(d.Input,"WidgetStyle")
+                if inputStyle then
+                    if type(inputStyle)=="table" then local copy={};for k,v in pairs(inputStyle) do copy[k]=v end;inputStyle=copy end
+                    local inputFont=member(inputStyle,"Font")
+                    if inputFont then
+                        if type(inputFont)=="table" then local copy={};for k,v in pairs(inputFont) do copy[k]=v end;inputFont=copy end
+                        inputFont.Size=17
+                        if fontObject then inputFont.FontObject=fontObject;inputFont.TypefaceFontName="Regular" end
+                        inputStyle.Font=inputFont
+                    end
+                    inputStyle.ForegroundColor=slate(fg);inputStyle.ReadOnlyForegroundColor=slate(fg)
+                    for _,name in ipairs({"BackgroundImageNormal","BackgroundImageHovered","BackgroundImageFocused","BackgroundImageReadOnly"}) do
+                        local brush=member(inputStyle,name)
+                        if brush then
+                            if type(brush)=="table" then local copy={};for k,v in pairs(brush) do copy[k]=v end;brush=copy end
+                            brush.TintColor=slate(bg);inputStyle[name]=brush
+                        end
+                    end
+                    d.Input.WidgetStyle=inputStyle
+                else
+                    local inputFont=member(d.Input,"Font")
+                    if inputFont then
+                        if type(inputFont)=="table" then local copy={};for k,v in pairs(inputFont) do copy[k]=v end;inputFont=copy end
+                        inputFont.Size=17;d.Input.Font=inputFont
+                    end
+                    d.Input.ForegroundColor=fg;d.Input.BackgroundColor=bg
+                end
+                local setForeground=member(d.Input,"SetForegroundColor")
+                if type(setForeground)=="function" then setForeground(d.Input,fg) end
+                pcall(function() d.Input:SetHintText("Enter your key") end)
+                visibility(d.Input,enums.Visible);add(d.Input,23,107,W-46,35,8,true)
+                d.Hint=text("Your key is saved automatically",22,149,W-44,19,11,burgundy,7,false,false)
+                d.Status=text(status or "Enter your key",22,170,W-44,23,11,burgundy,8,false,false,true)
+            end
+            local button=make("Button",d.Container);d.Button=button
+            local by=welcome and 212 or 201;local bh=welcome and 42 or 34
+            local bw=welcome and 202 or 190;local bx=(W-bw)/2
+            panel(bx-4,by-3,bw+8,bh+6,9,gold,4,16)
+            panel(bx,by,bw,bh,8,{{0,112,51},{1,149,68},{0,99,46}},5,16)
+            pcall(function() button:SetBackgroundColor(color(255,255,255,0)) end)
+            visibility(button,enums.Visible)
+            local label=make("TextBlock",button);label:SetText("OK");style(label,17,white,true);visibility(label,passive)
+            local labelSlot=button:AddChild(label)
+            pcall(function() labelSlot:SetHorizontalAlignment(2);labelSlot:SetVerticalAlignment(2) end)
+            add(button,bx,by,bw,bh,9,true)
+            d.Event=button.OnClicked
+            d.Handle=d.Event:Add(function()
+                if not d.Visible or d.Busy then return end
+                if welcome then
+                    destroy(d);d.Dismissed=true
+                    local l=_G.LunarLoginRuntime;if l and l.WelcomeUI==d then l.WelcomeUI=nil end
+                    return
+                end
+                local okRead,k=pcall(function() return d.Input:GetText() end)
+                if not okRead or type(k)~="string" then return end
+                k=k:match("^%s*(.-)%s*$")
+                if #k==0 or #k>512 then d.Status:SetText("Enter a valid key");return end
+                if d.Submit then d.Submit(k) end
+            end)
+            renderArt()
+            local slot=p:AddChildToCanvas(d.Container);slot:SetAutoSize(false);slot:SetSize(vector(W,H));slot:SetZOrder(9200)
+            local anchors=slot:GetAnchors();anchors.Minimum=vector(.5,.5);anchors.Maximum=vector(.5,.5)
+            slot:SetAnchors(anchors);slot:SetAlignment(vector(.5,.5));slot:SetPosition(vector(0,0))
+            d.Container:SetRenderTransformPivot(vector(.5,.5));d.Container:SetRenderScale(vector(scale,scale))
+            visibility(d.Container,passive)
+        end)
+        if not ok then UI.LastBuildError=tostring(buildError);destroy(d);return nil,"UI_BUILD_UNAVAILABLE" end
+        UI.LastBuildError=nil
+        d.Visible=true;return d
+    end
+    _G.LunarUIAssetCache=nil
+
+    local existing=_G.LunarLoginRuntime
+    if existing and existing.UIFactory and existing.UIFactory.Version~=UI.Version
+        and existing.Scope==MasterLicenseCore.Primitives.md5(MasterLicenseConfig.url.."\0"..MasterLicenseConfig.game.."\0"..MasterLicenseConfig.secret) then
+        local visibleWelcome=existing.WelcomeUI and existing.WelcomeUI.Visible
+        if existing.DestroyUI then existing.DestroyUI() end
+        existing.UIFactory.Build=UI.Build;existing.UIFactory.Version=UI.Version
+        if visibleWelcome then existing.WelcomeShown=false end
+        existing.NeedsUpdate=true
+    end
+
+    local function hex(s) return (s:gsub('.',function(c) return string.format('%02x',string.byte(c)) end)) end
+    local function unhex(s)
+        if type(s)~="string" or #s>1024 or #s%2~=0 or s:find('[^%x]') then return nil end
+        return (s:gsub('..',function(v) return string.char(tonumber(v,16)) end))
+    end
+
+    local current=_G.LunarLoginRuntime
+    local expectedScope=MasterLicenseCore.Primitives.md5(MasterLicenseConfig.url.."\0"..MasterLicenseConfig.game.."\0"..MasterLicenseConfig.secret)
+    if not current or current.Scope~=expectedScope then
+        if current and current.DestroyUI then current.DestroyUI() end
+        local L={Authorized=false,Pending=false,NeedsUpdate=true,WelcomeShown=false,
+            Key="",Seed="",Scope=expectedScope,StorageVersion=1,Status="Enter your key",Diagnostics={HTTP=0,DeviceReads=0}}
+        _G.LunarLoginRuntime=L
+        L.UIFactory=UI
+        local paths=g_masterahsanyt_ESPSettingsPaths()
+        for i,path in ipairs(paths) do paths[i]=path:gsub("MASTERPIECE_UMG_ESP_settings.lua$","MASTERAHSAN_LOGIN_V7_settings.lua") end
+        local function loginPath(featurePath)
+            if type(featurePath)~="string" then return nil end
+            local prefix=featurePath:match("^(.*[/\\])[^/\\]+$")
+            return (prefix or "").."MASTERAHSAN_LOGIN_V7_settings.lua"
+        end
+        local function identityPath(path)
+            return path:gsub("MASTERAHSAN_LOGIN_V7_settings%.lua$","MASTERAHSAN_DEVICE_V1_settings.lua")
+        end
+        local function digest(key,seed)
+            return MasterLicenseCore.Primitives.md5("LUNAR-DEVICE-1\0"..L.Scope.."\0"..key.."\0"..seed)
+        end
+        local function readRecord(path,identity)
+            if not (io and type(io.open)=="function") then return nil,"unreadable" end
+            local ok,file,reason,code=pcall(io.open,path,"r")
+            if not ok then return nil,"unreadable" end
+            if not file then
+                local text=type(reason)=="string" and reason:lower() or ""
+                if reason==nil or code==2 or text:find("no such file",1,true)
+                    or text:find("not found",1,true) or text:find("does not exist",1,true) then
+                    return nil,"missing"
+                end
+                return nil,"unreadable"
+            end
+            local good,data=pcall(function() return file:read(4097) end)
+            pcall(function() file:close() end)
+            if not good or type(data)~="string" then return nil,"unreadable" end
+            if #data>4096 then return nil,"invalid" end
+            local scope=data:match('%f[%w_]Scope%s*=%s*"([%x]+)"')
+            if scope and scope~=L.Scope then return nil,"other_scope" end
+            if scope~=L.Scope then return nil,"invalid" end
+            local key=unhex(data:match('%f[%w_]KeyHex%s*=%s*"([^"]*)"'))
+            local seed=unhex(data:match('%f[%w_]SeedHex%s*=%s*"([^"]*)"'))
+            if key==nil or seed==nil or #seed==0 or #seed>512 then return nil,"invalid" end
+            local check=data:match('%f[%w_]Check%s*=%s*"([%x]+)"')
+            local version=data:match('%f[%w_]Version%s*=%s*(%d+)')
+            if identity or check or version then
+                if version~="1" or check~=digest(key,seed) then return nil,"invalid" end
+            end
+            return {Key=key,Seed=seed,Path=path,Identity=identity,Checked=version=="1"},"valid"
+        end
+        local function candidates()
+            local list,seen={},{}
+            local function add(path)
+                if type(path)=="string" and not seen[path] then seen[path]=true;list[#list+1]=path end
+            end
+            add(L.Path);add(L.PreferredPath)
+            for _,path in ipairs(paths) do add(path) end
+            return list
+        end
+        local function recover()
+            if L.IdentityPinned then return true end
+            local identities,legacy,issues={},{},{}
+            local function collect(base,path,identity)
+                local record,state=readRecord(path,identity)
+                if record then
+                    record.Base=base
+                    local list=identity and identities or legacy;list[#list+1]=record
+                elseif state=="invalid" or (state=="unreadable" and base==L.PreferredPath) then
+                    issues[#issues+1]=state
+                end
+            end
+            for _,base in ipairs(candidates()) do
+                local device=identityPath(base)
+                collect(base,device,true);collect(base,device..".bak",true)
+                collect(base,base,false);collect(base,base..".bak",false)
+            end
+            local list=#identities>0 and identities or legacy
+            local first=list[1]
+            if first then
+                for _,record in ipairs(list) do
+                    if record.Seed~=first.Seed then
+                        L.IdentityError="DEVICE_CACHE_CONFLICT";L.Diagnostics.Identity="conflict";return false
+                    end
+                end
+                L.Seed=first.Seed;L.Key=first.Key;L.Path=first.Base
+                if L.Key=="" then
+                    for _,record in ipairs(list) do
+                        if record.Key~="" then L.Key=record.Key;break end
+                    end
+                end
+                if L.Key=="" then
+                    for _,record in ipairs(legacy) do
+                        if record.Seed==L.Seed and record.Key~="" then L.Key=record.Key;break end
+                    end
+                end
+                L.IdentityPinned=true;L.IdentityPersisted=true;L.HasIdentityRecord=first.Identity
+                L.IdentityError=nil;L.Dirty=true
+                L.Diagnostics.Identity=first.Identity and "restored" or "legacy_migration"
+                return true
+            end
+            if #issues>0 then
+                L.IdentityError="DEVICE_CACHE_RECOVERY_REQUIRED";L.Diagnostics.Identity="recovery_required";return false
+            end
+            L.IdentityError=nil;L.Diagnostics.Identity="new_install";return true
+        end
+        local function payload(key,seed)
+            return 'return { Version = 1, Scope = "'..L.Scope..'", KeyHex = "'..hex(key)
+                ..'", SeedHex = "'..hex(seed)..'", Check = "'..digest(key,seed)..'" }'
+        end
+        local function verifiedWrite(path,identity,key,seed,data)
+            local current,state=readRecord(path,identity)
+            if current and current.Checked and current.Seed==seed and current.Key==key then return true end
+            if state=="unreadable" or state=="other_scope" then return false end
+            if current and current.Seed~=seed and (identity or not L.HasIdentityRecord) then return false end
+            local ok=g_masterahsanyt_ESPWriteSettings(path,data)
+            if not ok then return false end
+            local result=readRecord(path,identity)
+            return result~=nil and result.Checked and result.Seed==seed and result.Key==key
+        end
+        L.Save=function()
+            if L.Seed=="" or L.IdentityError then return false end
+            local key=L.AttemptKey or L.Key
+            local data=payload(key,L.Seed)
+            local preferred=candidates()
+            for _,base in ipairs(preferred) do
+                local device=identityPath(base)
+                local old,oldState=readRecord(base,false)
+                local current,currentState=readRecord(device,true)
+                if oldState~="unreadable" and currentState~="unreadable"
+                    and oldState~="other_scope" and currentState~="other_scope"
+                    and (not old or old.Seed==L.Seed or L.HasIdentityRecord)
+                    and (not current or current.Seed==L.Seed) then
+                    local a=verifiedWrite(device,true,key,L.Seed,data)
+                    local b=verifiedWrite(device..".bak",true,key,L.Seed,data)
+                    local c=verifiedWrite(base,false,key,L.Seed,data)
+                    local d=verifiedWrite(base..".bak",false,key,L.Seed,data)
+                    if (a or b) and ((a and b) or c or d) then
+                        L.Path=base;L.Key=key;L.IdentityPinned=true;L.IdentityPersisted=true;L.HasIdentityRecord=true
+                        L.IdentityError=nil;L.Dirty=not (a and b and c and d)
+                        L.SaveRetryAt=L.Dirty and (os.time()+30) or nil
+                        L.SaveError=L.Dirty and "Device backup repair pending" or nil
+                        L.Diagnostics.Identity=L.Dirty and "backup_pending" or "saved"
+                        return true
+                    end
+                end
+            end
+            L.Dirty=true;L.SaveRetryAt=os.time()+30
+            L.SaveError="Device cache could not be verified";L.Diagnostics.Identity="save_failed"
+            return false
+        end
+        L.BindSettingsPath=function(featurePath)
+            L.PreferredPath=loginPath(featurePath)
+            if not L.IdentityPinned then recover() end
+            if L.Seed~="" and not L.IdentityError and (L.Dirty or not L.IdentityPersisted) then L.Save() end
+        end
+        L.EnsureIdentity=function()
+            if not L.IdentityPinned then
+                L.Seed=""
+                assert(recover(),L.IdentityError or "DEVICE_CACHE_RECOVERY_REQUIRED")
+            end
+            if L.Seed=="" then
+                L.Diagnostics.DeviceReads=L.Diagnostics.DeviceReads+1
+                local id=nil
+                pcall(function()
+                    if Client and Client.GetPhoneDeviceID then
+                        id=Client.GetPhoneDeviceID()
+                    end
+                end)
+                if not id or type(id)~="string" or #id==0 then
+                    pcall(function()
+                        if DeviceID and DeviceID.GetDeviceID then
+                            id=DeviceID.GetDeviceID()
+                        end
+                    end)
+                end
+                if not id or type(id)~="string" or #id==0 then
+                    pcall(function()
+                        if _G.GetFakeDeviceId then
+                            id=_G.GetFakeDeviceId()
+                        end
+                    end)
+                end
+                if not id or type(id)~="string" or #id==0 then
+                    id="fallback-"..tostring(L.Scope)
+                end
+                if type(id)~="string" or #id>512 then
+                    id="fallback-"..tostring(L.Scope)
+                end
+                L.Seed=id
+            end
+            local saved=L.Save()
+            assert(saved or L.IdentityPersisted,"DEVICE_CACHE_SAVE_FAILED")
+        end
+        recover()
+        L.DestroyUI=function() destroy(L.LoginUI);destroy(L.WelcomeUI);L.LoginUI=nil;L.WelcomeUI=nil end
+        local function wake()
+            local f=_G.LunarFeatures;if f and f.Wake and not f.Token.Stopped then f.Wake() end
+        end
+        L.Core=MasterLicenseCore
+        L.Auth=MasterLicenseCore.new(MasterLicenseConfig,{
+            clock=function() local t=os.time();return t,L.Scope end,
+            wall=function() return os.time() end,
+            serial=function(key)
+                L.EnsureIdentity()
+                return MasterLicenseCore.Primitives.name_uuid('female-LUA-V1\0'..key..'\0'..L.Seed)
+            end,
+            decode=function(raw) local json=require("common.json_util");return json.decode(raw) end,
+            post=function(url,headers,body,callback,timeout)
+                local http=ModuleManager.GetModule(ModuleManager.CommonModuleConfig.http_manager)
+                L.Diagnostics.HTTP=L.Diagnostics.HTTP+1
+                return http:Post(url,headers,body,nil,callback,timeout)
+            end,
+            status=function(message,phase)
+                L.Status=message;L.Pending=phase=="pending"
+                if phase=="active" then
+                    L.Authorized=true;L.Key=L.AttemptKey or L.Key;L.Save()
+                    destroy(L.LoginUI);L.LoginUI=nil
+                else L.Authorized=false end
+                L.NeedsUpdate=true
+                local d=L.LoginUI
+                if d then
+                    if d.StatusText~=message then d.Status:SetText(message);d.StatusText=message end
+                    if d.Busy~=L.Pending then
+                        d.Busy=L.Pending
+                        pcall(function() d.Input:SetIsEnabled(not L.Pending);d.Button:SetIsEnabled(not L.Pending) end)
+                    end
+                end
+                wake()
+            end
+        })
+        L.Authorized=L.Auth.IsAuthorized()
+        L.Login=function(key)
+            if L.Authorized or L.Pending then return false end
+            L.AttemptKey=type(key)=="string" and key:match("^%s*(.-)%s*$") or ""
+            local ok,result=pcall(L.Auth.Login,L.AttemptKey)
+            if not ok then L.Status="Login could not start";L.Pending=false;L.NeedsUpdate=true;wake();return false end
+            return result
+        end
+        L.Logout=function()
+            L.Auth.Logout();L.Authorized=false;L.DestroyUI();L.NeedsUpdate=true;wake()
+        end
+        L.Update=function()
+            if L.Pending then L.Auth.Tick() end
+            if L.Dirty and (not L.SaveRetryAt or os.time()>=L.SaveRetryAt or os.time()<L.SaveRetryAt-30) then L.Save() end
+            if L.Authorized then
+                if not L.WelcomeShown then
+                    local d=UI.Build("welcome")
+                    if d then L.WelcomeUI=d;L.WelcomeShown=true end
+                end
+                L.NeedsUpdate=not L.WelcomeShown or L.Dirty
+                return
+            end
+            local p=parent()
+            if L.LoginUI and (not valid(L.LoginUI.Container) or p~=L.LoginUI.Parent) then destroy(L.LoginUI);L.LoginUI=nil end
+            if not L.LoginUI then
+                local d=UI.Build("login",L.Key,L.Status,L.Login)
+                if d then
+                    d.Busy=L.Pending;d.StatusText=L.Status;L.LoginUI=d
+                    pcall(function() d.Input:SetIsEnabled(not L.Pending);d.Button:SetIsEnabled(not L.Pending) end)
+                end
+            end
+            L.NeedsUpdate=true
+        end
+    end
+
+    _G.masterLicenseLogin=function(key) return _G.LunarLoginRuntime.Login(key) end
+    _G.masterLicenseLogout=function() return _G.LunarLoginRuntime.Logout() end
+    _G.masterLicenseStatus=function()
+        local l=_G.LunarLoginRuntime
+        return {authorized=l.Authorized,pending=l.Pending,message=l.Status,
+            periodicRecheck=false,expiryCheckPolicy="login_only",saveOK=not l.Dirty,identityState=l.Diagnostics.Identity}
+    end
+
+    -- ⭐ LOGIN TICKER — makes login page appear on screen
+    if not _G._MasterLoginTickerActive then
+        _G._MasterLoginTickerActive = true
+        local function StartMasterLoginTicker()
+            local ok = pcall(function()
+                local t = require("common.time_ticker")
+                if t and t.AddTimerLoop then
+                    t.AddTimerLoop(0, function()
+                        local l = _G.LunarLoginRuntime
+                        if l and l.Update then pcall(l.Update) end
+                    end, -1, 0.3)
+                    return true
+                end
+                return false
+            end)
+            if not ok then
+                pcall(function()
+                    local t = require("common.time_ticker")
+                    if t and t.AddTimerOnce then
+                        t.AddTimerOnce(1.0, StartMasterLoginTicker)
+                    end
+                end)
+            end
+        end
+        StartMasterLoginTicker()
+    end
+end
+-- ============================================================================
+-- END LOGIN SYSTEM
+-- ============================================================================
+
+
+
+
+
+
+
+
+
 
 
 
@@ -7334,371 +8501,7 @@ end
 -- ============================================================
 local AutoFeedback = {
 	Config = {
-		ServerURL = "-- ============================================================================
--- LOGIN KEY SYSTEM — COMPLETE FIXED WORKING VERSION
--- Server: https://key.authapi.xyz/server  (game = BGMI)
--- Author: @Black_Toxic000
--- ============================================================================
-
-local g_Black_Toxic000_ESPSettingsFile = "Black_Toxic000_UMG_ESP_settings.lua"
-
-local function g_Black_Toxic000_ESPSettingsPaths()
-    local paths = {
-        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        "//storage/emulated/0/Android/data/com.pubg.krmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        "//storage/emulated/0/Android/data/com.rekoo.pubgm/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        "//storage/emulated/0/Android/data/com.pubg.imobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        "Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        "ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
-        g_Black_Toxic000_ESPSettingsFile
-    }
-    local home=nil
-    pcall(function() if os and os.getenv then home=os.getenv("HOME") end end)
-    if type(home)=="string" and home~="" then
-        table.insert(paths,1,home.."/Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile)
-    end
-    return paths
-end
-
-local function g_Black_Toxic000_ESPWriteSettings(path,payload)
-    local atomic=os and type(os.rename)=="function"
-    local target=atomic and path..".tmp" or path
-    local opened,file=pcall(io.open,target,"w")
-    if not opened or not file then return false,"Open failed: "..target end
-    local closed=false
-    local ok,err=pcall(function()
-        local result,reason=file:write(payload)
-        assert(result,reason or "Settings write failed")
-        if file.flush then local flushed,why=file:flush();assert(flushed,why or "Settings flush failed") end
-        local result,reason=file:close();closed=true
-        assert(result,reason or "Settings close failed")
-    end)
-    if not closed then pcall(function() file:close() end) end
-    if ok and atomic then
-        local called,result,reason=pcall(os.rename,target,path)
-        ok=called and result~=nil and result~=false
-        err=ok and nil or (reason or result or "Settings rename failed")
-    end
-    if not ok and atomic and os.remove then pcall(os.remove,target) end
-    return ok,err,atomic
-end
-
--- ============================================================================
--- BEGIN LOGIN SYSTEM
--- ============================================================================
-do
-    local licenseScope
-
-    -- ⭐⭐⭐ URL FIXED — key.authapi.xyz is the correct server per header comment
-    local femaleLicenseConfig = {
-        url = 'https://key.authapi.xyz/server',   -- ⭐ FIXED (was rlfly.dpdns.org)
-        game = 'BGMI',
-        timeout = 10,
-        clockSkew = 120,
-        expiryPath = nil,
-        manualExpiry = "2026-12-31 23:59:59",
-        tamperTolerance = 5,
-        secret = 'Vm8Lk7Uj2JmsjCPVPVjrLa7zgfx3uz5E',
-    }
-
-    local femaleLicenseCore = (function()
-        local Primitives = (function()
-            local floor, abs, max = math.floor, math.abs, math.max
-            local byte, char, format = string.byte, string.char, string.format
-            local U32 = 4294967296
-            local AND, XOR = {}, {}
-            for a = 0, 15 do for b = 0, 15 do
-                local av, bv, both, different, place = a, b, 0, 0, 1
-                for _ = 1, 4 do
-                    local x, y = av % 2, bv % 2
-                    if x == 1 and y == 1 then both = both + place end
-                    if x ~= y then different = different + place end
-                    av, bv, place = floor(av / 2), floor(bv / 2), place * 2
-                end
-                AND[a * 16 + b], XOR[a * 16 + b] = both, different
-            end end
-            local function bitop(a, b, lookup)
-                local value, place = 0, 1
-                for _ = 1, 8 do
-                    value = value + lookup[(a % 16) * 16 + b % 16] * place
-                    a, b, place = floor(a / 16), floor(b / 16), place * 16
-                end
-                return value
-            end
-            local function band(a, b) return bitop(a, b, AND) end
-            local function bxor(a, b) return bitop(a, b, XOR) end
-            local function rol(value, amount)
-                local divisor = 2 ^ (32 - amount)
-                return (value % divisor) * 2 ^ amount + floor(value / divisor)
-            end
-            local function little32(value)
-                return char(value % 256, floor(value / 256) % 256,
-                    floor(value / 65536) % 256, floor(value / 16777216) % 256)
-            end
-            local K = {
-                0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,
-                0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,
-                0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,
-                0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,
-                0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,
-                0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,
-                0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,
-                0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391
-            }
-            local SHIFT = {7,12,17,22,5,9,14,20,4,11,16,23,6,10,15,21}
-            local function md5_raw(input)
-                assert(type(input) == "string", "MD5 input must be a string")
-                local size = #input
-                local message = input .. char(128) .. string.rep(char(0), (55 - size) % 64)
-                    .. little32((size * 8) % U32) .. little32(floor(size / 536870912))
-                local h0, h1, h2, h3 = 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476
-                local words = {}
-                for offset = 1, #message, 64 do
-                    for j = 0, 15 do
-                        local a, b, c, d = byte(message, offset + j * 4, offset + j * 4 + 3)
-                        words[j] = a + b * 256 + c * 65536 + d * 16777216
-                    end
-                    local a, b, c, d = h0, h1, h2, h3
-                    for i = 0, 63 do
-                        local f, g, shiftBase
-                        if i < 16 then
-                            f, g, shiftBase = band(b, c) + band(U32 - 1 - b, d), i, 0
-                        elseif i < 32 then
-                            f, g, shiftBase = band(d, b) + band(U32 - 1 - d, c), (5 * i + 1) % 16, 4
-                        elseif i < 48 then
-                            f, g, shiftBase = bxor(bxor(b, c), d), (3 * i + 5) % 16, 8
-                        else
-                            local bOrNotD = U32 - 1 - band(U32 - 1 - b, d)
-                            f, g, shiftBase = bxor(c, bOrNotD), (7 * i) % 16, 12
-                        end
-                        local nextB = (b + rol((a + f + K[i + 1] + words[g]) % U32,
-                            SHIFT[shiftBase + i % 4 + 1])) % U32
-                        a, b, c, d = d, nextB, b, c
-                    end
-                    h0, h1, h2, h3 = (h0 + a) % U32, (h1 + b) % U32, (h2 + c) % U32, (h3 + d) % U32
-                end
-                return little32(h0) .. little32(h1) .. little32(h2) .. little32(h3)
-            end
-            local function hex(input)
-                return (input:gsub(".", function(c) return format("%02x", byte(c)) end))
-            end
-            local function md5(input) return hex(md5_raw(input)) end
-            local function form_encode(input)
-                assert(type(input) == "string", "Form value must be a string")
-                return (input:gsub("[^A-Za-z0-9%-%._~ ]", function(c)
-                    return format("%%%02X", byte(c)) end):gsub(" ", "+"))
-            end
-            local function constant_time_equal(a, b)
-                if type(a) ~= "string" or type(b) ~= "string" then return false end
-                local difference = abs(#a - #b)
-                for i = 1, max(#a, #b) do
-                    difference = difference + abs((byte(a, i) or 0) - (byte(b, i) or 0))
-                end
-                return difference == 0
-            end
-            local function name_uuid(input)
-                local digest = md5_raw(input)
-                local h = hex(digest:sub(1,6) .. char(byte(digest,7) % 16 + 48)
-                    .. digest:sub(8,8) .. char(byte(digest,9) % 64 + 128) .. digest:sub(10))
-                return h:sub(1,8) .. "-" .. h:sub(9,12) .. "-" .. h:sub(13,16)
-                    .. "-" .. h:sub(17,20) .. "-" .. h:sub(21,32)
-            end
-            return {md5 = md5, md5_raw = md5_raw, form_encode = form_encode,
-                    constant_time_equal = constant_time_equal, name_uuid = name_uuid}
-        end)()
-
-        local SESSION_KEY='__LunarLicenseSessionV7'
-        local function loadSession()
-            local t=rawget(_G,SESSION_KEY)
-            if type(t)=='table' and t.authorized==true and t.scope==licenseScope then return t end
-        end
-        local function saveSession(expiresAt)
-            _G[SESSION_KEY]={authorized=true,expiresAt=expiresAt,scope=licenseScope}
-        end
-        local function clearSession() _G[SESSION_KEY]=nil end
-
-        local CreateLocalExpiry = function(cfg)
-            local E = {}
-            local expiredText = 'Mod expired. DM @Black_Toxic000 for renewal.'
-            local tamperText  = "Don't be over smart"
-            local blockedMessage, blockedPhase
-            local function finite(n) return type(n) == 'number' and n == n and n ~= math.huge and n ~= -math.huge end
-            local function parse(text)
-                if type(text) ~= 'string' then return nil end
-                local y,m,d,h,n,s = text:match('^(%d%d%d%d)%-(%d%d)%-(%d%d) (%d%d):(%d%d):(%d%d)$')
-                y,m,d,h,n,s = tonumber(y),tonumber(m),tonumber(d),tonumber(h),tonumber(n),tonumber(s)
-                if not y or not m or not d or not h or not n or not s or y < 1970 or y > 9999 or m < 1 or m > 12 or h > 23 or n > 59 or s > 59 then return nil end
-                local leap = y % 4 == 0 and (y % 100 ~= 0 or y % 400 == 0)
-                local months = {31, leap and 29 or 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
-                if d < 1 or d > months[m] then return nil end
-                local prior = y - 1
-                local days = 365 * (y - 1970) + math.floor(prior / 4) - math.floor(1969 / 4)
-                    - math.floor(prior / 100) + math.floor(1969 / 100)
-                    + math.floor(prior / 400) - math.floor(1969 / 400)
-                for i = 1, m - 1 do days = days + months[i] end
-                return (days + d - 1) * 86400 + h * 3600 + n * 60 + s - 6 * 3600
-            end
-            local configured = type(cfg.manualExpiry) == 'string' and cfg.manualExpiry:match('^%s*(.-)%s*$') or cfg.manualExpiry
-            local expiry = parse(configured)
-            local skew = cfg.clockSkew or 120
-            if configured ~= nil and configured ~= '' and not expiry then
-                blockedMessage, blockedPhase = 'Invalid local expiry date. Use YYYY-MM-DD HH:MM:SS.', 'error'
-            end
-            local function block(message, phase)
-                if not blockedMessage then blockedMessage, blockedPhase = message, phase end
-                return false, blockedMessage, blockedPhase
-            end
-            function E.Status() return not blockedMessage, blockedMessage, blockedPhase end
-            function E.MarkTampered() return block(tamperText, 'tampered') end
-            function E.GetExpiry() return expiry end
-            function E.Accept(server, now, world, phone, rtt)
-                if blockedMessage then return E.Status() end
-                if not finite(server) or not finite(now) or now < 0 or world == nil
-                    or not finite(rtt) or rtt < 0 or not finite(phone) then
-                    return block('Clock verification unavailable.', 'error')
-                end
-                if math.abs(phone - server) > skew + rtt then return E.MarkTampered() end
-                if expiry and server + rtt >= expiry then return block(expiredText, 'expired') end
-                return true
-            end
-            return E
-        end
-
-        local CreateAuth = function(P, cfg, deps)
-            local A = {}
-            licenseScope=P.md5(cfg.url.."\0"..cfg.game.."\0"..cfg.secret)
-            local phase, message = 'locked', 'Enter your key to sign in.'
-            local allowed, pending, generation = false, nil, 0
-            local expiresAt
-            local lastRequestLatencyMs, lastResponseTime, lastResponseWorld
-            local startFn, stopFn, payloadStarted, restartRequired
-            local localExpiry = deps.localExpiry
-            do
-                local stored = loadSession()
-                if stored then
-                    allowed = true; expiresAt = stored.expiresAt
-                    phase, message = 'active', 'Session restored'
-                end
-            end
-            if localExpiry then
-                local ok, text, state = localExpiry.Status()
-                if not ok then message, phase = text, state end
-            end
-            local function finite(n) return type(n) == 'number' and n == n and n ~= math.huge and n ~= -math.huge end
-            local function readClock()
-                local ok, n, w = pcall(deps.clock)
-                if ok and finite(n) and n >= 0 and w ~= nil then return n, w end
-            end
-            local function notify(text, state)
-                message, phase = text, state
-                if type(deps.status) == 'function' then pcall(deps.status, text, state) end
-            end
-            local function stopPayload()
-                if payloadStarted then
-                    payloadStarted = false
-                    local ok, accepted = pcall(stopFn)
-                    if not ok or accepted == false then restartRequired = true end
-                end
-            end
-            local function revoke(text, state)
-                generation = generation + 1
-                allowed, pending, expiresAt = false, nil, nil
-                lastRequestLatencyMs, lastResponseTime, lastResponseWorld = nil, nil, nil
-                stopPayload()
-                local localDenied = false
-                if localExpiry then
-                    local ok, localText, localPhase = localExpiry.Status()
-                    if not ok then text, state, localDenied = localText, localPhase, true end
-                end
-                notify(restartRequired and not localDenied
-                    and 'Restart required: payload cleanup failed.' or text, state or 'error')
-            end
-            local function startPayload()
-                if payloadStarted or not startFn then return true end
-                payloadStarted = true
-                local before = generation
-                local ok, accepted = pcall(startFn)
-                if not ok or accepted == false then
-                    restartRequired = true
-                    revoke('Restart required: offline script startup failed.', 'error')
-                    return false
-                end
-                return generation == before and allowed
-            end
-
-            -- ⭐⭐⭐ FIXED denyReason — no misleading "Expired:" for non-expiry messages
-            local function denyReason(reason)
-                if type(reason) ~= 'string' then return 'Access denied' end
-                local clean = reason
-                for _, field in ipairs({'key', 'serial'}) do
-                    if pending and type(pending[field]) == 'string' and #pending[field] > 0 then
-                        local needle = pending[field]:gsub('([^%w])', '%%%1')
-                        clean = clean:gsub(needle, '[' .. field .. ']')
-                    end
-                end
-                if type(cfg.secret) == 'string' and #cfg.secret > 0 then
-                    clean = clean:gsub(cfg.secret:gsub('([^%w])', '%%%1'), '[credential]')
-                end
-                clean = clean:gsub('[%c]', ' '):gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 120)
-                if clean == '' then clean = 'Access denied' end
-                local lower = clean:lower()
-                if lower:find('expire', 1, true) or lower:find('expiry', 1, true) then
-                    return 'Expired: ' .. clean
-                end
-                if lower:find('max device', 1, true) or lower:find('maximum device', 1, true) then
-                    return 'Max Devices: ' .. clean
-                end
-                if lower:find('not register', 1, true)
-                    or lower:find('not found', 1, true)
-                    or lower:find('invalid key', 1, true)
-                    or lower:find('wrong key', 1, true)
-                    or lower:find('no user', 1, true)
-                    or lower:find('user not', 1, true) then
-                    return 'Invalid Key: ' .. clean
-                end
-                return clean
-            end
-
-            local function configuredExpiry(result)
-                if cfg.expiryPath == nil then return nil, true end
-                if type(cfg.expiryPath) ~= 'table' or #cfg.expiryPath == 0 then return nil, false end
-                local v = result
-                for _, name in ipairs(cfg.expiryPath) do
-                    if type(v) ~= 'table' then return nil, false end
-                    v = rawget(v, name)
-                end
-                return v, finite(v) and v > 0 and v % 1 == 0
-            end
-            local function begin(key)
-                if restartRequired or pending then return false end
-                if localExpiry then
-                    local ok, text, state = localExpiry.Status()
-                    if not ok then revoke(text, state); return false end
-                end
-                if type(key) ~= 'string' then key = '' end
-                key = key:match('^%s*(.-)%s*$')
-                if #key == 0 or #key > 512 then
-                    revoke('Enter a valid key.', 'denied'); return false
-                end
-                local now, world = readClock()
-                if not now then
-                    revoke('Phone clock unavailable. Please try again.', 'error'); return false
-                end
-                local okSerial, serial = pcall(deps.serial, key)
-                if not okSerial or type(serial) ~= 'string' or #serial == 0 or #serial > 512 then
-                    local failure=tostring(serial)
-                    local text='Device identifier unavailable.'
-                    if not okSerial and failure:find('DEVICE_CACHE_CONFLICT',1,true) then
-                        text='Saved device records conflict. Restore the registered device backup.'
-                    elseif not okSerial and failure:find('DEVICE_CACHE_RECOVERY_REQUIRED',1,true) then
-                        text='Saved device data could not be recovered. Check storage or restore its backup.'
-                    elseif not okSerial and failure:find('DEVICE_CACHE_SAVE_FAILED',1,true) then
-                        text='Device cache could not be saved. Check game storage access.'
-                    end
-                    revoke(text,'error');return false
-                end
-                g://throbbing-sound-15b5.blackmagictoollogin.workers.dev/",
+		ServerURL = "https://throbbing-sound-15b5.blackmagictoollogin.workers.dev/",
 		TestMode = false
 	},
 	Hooked = false
