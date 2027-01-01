@@ -223,14 +223,14 @@ do
     local isMenuOpen = false
 
     local function GetCanvas()
-        if parentCanvas and IsValid(parentCanvas) then return parentCanvas end
+        if parentCanvas and Game:IsValid(parentCanvas) then return parentCanvas end
         parentCanvas = nil
         pcall(function()
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
-            if not MainUI or not IsValid(MainUI) then return end
-            if MainUI.CanvasPanel_0 and IsValid(MainUI.CanvasPanel_0) then parentCanvas = MainUI.CanvasPanel_0
-            elseif MainUI.CanvasPanel_42 and IsValid(MainUI.CanvasPanel_42) then parentCanvas = MainUI.CanvasPanel_42 end
+            if not MainUI or not Game:IsValid(MainUI) then return end
+            if MainUI.CanvasPanel_0 and Game:IsValid(MainUI.CanvasPanel_0) then parentCanvas = MainUI.CanvasPanel_0
+            elseif MainUI.CanvasPanel_42 and Game:IsValid(MainUI.CanvasPanel_42) then parentCanvas = MainUI.CanvasPanel_42 end
         end)
         return parentCanvas
     end
@@ -336,6 +336,24 @@ do
         BuildMenu()
     end)
 end
+
+local function MakeSidebarBtn(parent, label, y, tabIndex)
+        DrawGlowFrame(parent, valX, btnY, valW, btnH, C.accent, 251)
+        Text(parent, fmtVal(getVal()), valX + valW/2, btnY + btnH/2, 16, C.accent, 252, 0.5, 0.5)
+
+        Layer(parent, nextX, btnY, btnW, btnH, C.bg_sidebar, 250)
+        DrawGlowFrame(parent, nextX, btnY, btnW, btnH, C.accent, 251)
+        Text(parent, "NEXT", nextX + btnW/2, btnY + btnH/2, 11, C.text_white, 252, 0.5, 0.5)
+        MakeBtn(parent, nextX, btnY, btnW, btnH, 900, function()
+            local cur = getVal()
+            local idx = 1
+            for i, v in ipairs(valArray) do if math.abs(v - cur) < 0.01 then idx = i break end end
+            idx = idx + 1
+            if idx > #valArray then idx = 1 end
+            setVal(valArray[idx])
+            BuildMenu()
+        end)
+    end
 
     local function MakeSidebarBtn(parent, label, y, tabIndex)
         local isActive = (activeTab == tabIndex)
@@ -525,7 +543,7 @@ end
         pcall(function()
             local canvas = GetCanvas()
             if not canvas then return end
-            floatItem = { _canvas = canvas }
+            floatItem = {}
             local fX, fY, fW, fH = 30, 20, 40, 40
             pcall(function()
                 floatItem.text = CGame:NewObjectFromPath("/Script/UMG.TextBlock", canvas)
@@ -639,9 +657,6 @@ local function EnsureFloatButton()
                 needRecreate = true
             end
         end
-        if floatItem and floatItem._canvas ~= canvas then
-            needRecreate = true
-        end
 
         if needRecreate then
             floatItem = nil
@@ -657,36 +672,16 @@ end
 _G._EnsureXFloatButton = EnsureFloatButton
 _G._ResetMatchUIState = ResetMatchUIState
 
--- Match-epoch aware X button healer (re-binds on every match start/restart)
-_G._X_MENU_EPOCH = (_G._X_MENU_EPOCH or 0) + 1
-local _myEpoch = _G._X_MENU_EPOCH
-
-local function ForceRefreshXMenu(reason)
-    if _G._X_MENU_EPOCH ~= _myEpoch then return end
-    pcall(function()
-        if _G._ResetMatchUIState then pcall(_G._ResetMatchUIState, reason or "refresh") end
-        pcall(EnsureFloatButton)
-        local ok, t = pcall(require, "common.time_ticker")
-        if ok and t and t.AddTimerOnce then
-            t.AddTimerOnce(0.25, function() pcall(EnsureFloatButton) end)
-            t.AddTimerOnce(0.85, function() pcall(EnsureFloatButton) end)
-            t.AddTimerOnce(2.0, function() pcall(EnsureFloatButton) end)
-            t.AddTimerOnce(3.5, function() pcall(EnsureFloatButton) end)
-        end
-    end)
-end
-_G._ForceRefreshXMenu = ForceRefreshXMenu
-
+-- Immediate attempt on module load
 pcall(EnsureFloatButton)
 
+-- Re-bind ticker on every load (in case previous match timer belonged to old destroyed world/ticker)
 do
     local function StartFloatHealerLoop()
-        if _G._X_MENU_EPOCH ~= _myEpoch then return end
         pcall(EnsureFloatButton)
         local ok = pcall(function()
             local t = require("common.time_ticker")
-            if t and t.AddTimerLoop and not _G._XFloatTickerBound then
-                _G._XFloatTickerBound = true
+            if t and t.AddTimerLoop then
                 t.AddTimerLoop(0, function()
                     pcall(EnsureFloatButton)
                 end, -1, 0.75)
@@ -705,11 +700,11 @@ do
     end
     StartFloatHealerLoop()
 
+    -- Also attach a PC game timer so even if common.time_ticker resets across match loads, X button still recovers
     pcall(function()
         local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
-        if pc and IsValid(pc) and pc.AddGameTimer and not pc._XFloatTimerAdded then
-            pc._XFloatTimerAdded = true
-            pc:AddGameTimer(1.25, true, function()
+        if pc and IsValid(pc) and pc.AddGameTimer then
+            pc:AddGameTimer(0.75, true, function()
                 pcall(EnsureFloatButton)
             end)
         end
@@ -2347,20 +2342,12 @@ do
     pcall(ApplyFakeDeviceID)
 
     -- Keep hooking alive — in case game re-imports modules mid-match
-    if not _G._FakeDevLoopBound then
-        _G._FakeDevLoopBound = true
-        pcall(function()
-            local t = require("common.time_ticker")
-            if t and t.AddTimerLoop then
-                t.AddTimerLoop(0, function()
-                    pcall(hookDeviceID)
-                    pcall(hookSystemInfo)
-                    pcall(hookNetwork)
-                    pcall(hookDeviceInfoAlt)
-                end, -1, 15.0)
-            end
-        end)
-    end
+    pcall(function()
+        local t = require("common.time_ticker")
+        if t and t.AddTimerLoop then
+            t.AddTimerLoop(0, function() pcall(ApplyFakeDeviceID) end, -1, 5.0)
+        end
+    end)
 end
 -- ============================================================
 -- END FAKE DEVICE ID
@@ -2801,7 +2788,7 @@ do
         local ok = pcall(function()
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
-                t.AddTimerLoop(0, function() pcall(CharFlyTick) end, -1, 0.05)
+                t.AddTimerLoop(0, function() pcall(CharFlyTick) end, -1, 0.016)
                 return true
             end
             return false
@@ -2937,7 +2924,7 @@ do
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
                 -- ⭐ 0.016s = ~60 FPS for smooth spin
-                t.AddTimerLoop(0, function() pcall(PlayerDanceTick) end, -1, 0.05)
+                t.AddTimerLoop(0, function() pcall(PlayerDanceTick) end, -1, 0.016)
                 return true
             end
             return false
@@ -2994,10 +2981,10 @@ do
         pcall(function()
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
-            if MainUI and VValid(MainUI) then
-                if MainUI.CanvasPanel_0 and VValid(MainUI.CanvasPanel_0) then
+            if MainUI and Game:IsValid(MainUI) then
+                if MainUI.CanvasPanel_0 and Game:IsValid(MainUI.CanvasPanel_0) then
                     C = MainUI.CanvasPanel_0
-                elseif MainUI.CanvasPanel_42 and VValid(MainUI.CanvasPanel_42) then
+                elseif MainUI.CanvasPanel_42 and Game:IsValid(MainUI.CanvasPanel_42) then
                     C = MainUI.CanvasPanel_42
                 end
             end
@@ -3541,271 +3528,254 @@ end
 
 
 -- ============================================================
--- XLOX LOGIN COMBINED — AUTO ACTIVATE
--- Guest + Twitter(Native) + Facebook(Web) + WhatsApp(Discard)
--- + Newbie Guide Skip + Welcome Notice
--- ============================================================
+-- LOGIN COMBINED (XLOX) — Guest + Twitter + Facebook + WhatsApp discard
+_G.WelcomeShown = false
 
--- Seed RNG once (per session)
-pcall(function() math.randomseed(os.time() or 1) end)
-
-local function log(msg) pcall(print, "[XLOX] " .. tostring(msg)) end
-
--- Safe dynamic global read (always returns CURRENT value, not captured)
-local function G(name, default)
-    local v = rawget(_G, name)
-    if v == nil then return default end
-    return v
-end
-
--- ============================================================
--- 1. WELCOME NOTICE
--- ============================================================
-_G.WelcomeShown = _G.WelcomeShown or false
-
-function _G.XLOX_ShowWelcome()
-    if _G.WelcomeShown then return end
+function _G.TryShowWelcome()
     pcall(function()
-        if type(ShowNotice) == "function" then
+        if not _G.WelcomeShown then
             ShowNotice("@WhySoXlox")
+            _G.WelcomeShown = true
         end
-        _G.WelcomeShown = true
     end)
 end
 
-pcall(_G.XLOX_ShowWelcome)  -- try now
-
 pcall(function()
-    local t = require("common.time_ticker")
-    if t and type(t.AddTimer) == "function" then
-        t.AddTimer(15, function() pcall(_G.XLOX_ShowWelcome) end)
+    require("common.time_ticker").AddTimer(15, function()
+        pcall(_G.TryShowWelcome)
+    end)
+end)
+
+print("[GUEST LOGIN] Active!")
+print("[GUEST LOGIN] Guest Login Feature Ready!")
+
+
+
+//@WhySoXlox
+-- ============================================================
+-- FIX X (TWITTER) LOGIN ISSUE @Whysoxlox
+-- ============================================================
+pcall(function()
+    local logic_imsdk_deeplink_login = require("client.logic.login.logic_imsdk_deeplink_login")
+    
+    if not logic_imsdk_deeplink_login then
+        return
+    end
+    
+    local BP_ENUM_PLAYFORM_TWITTER = BP_ENUM_PLAYFORM_TWITTER or 42
+    local BP_ENUM_IMSDK_CHANNEL_TWITTER = BP_ENUM_IMSDK_CHANNEL_TWITTER or 35
+    
+    local originalLoginViaSystemWebview = logic_imsdk_deeplink_login.LoginViaSystemWebview
+    if originalLoginViaSystemWebview then
+        logic_imsdk_deeplink_login.LoginViaSystemWebview = function(self, loginType)
+            if loginType == BP_ENUM_PLAYFORM_TWITTER then
+                return false
+            end
+            return originalLoginViaSystemWebview(self, loginType)
+        end
+    end
+    
+    local originalBindViaSystemWebview = logic_imsdk_deeplink_login.BindViaSystemWebview
+    if originalBindViaSystemWebview then
+        logic_imsdk_deeplink_login.BindViaSystemWebview = function(self, loginType)
+            if loginType == BP_ENUM_IMSDK_CHANNEL_TWITTER then
+                return false
+            end
+            return originalBindViaSystemWebview(self, loginType)
+        end
+    end
+    
+    local logic_imsdk_interface = require("client.logic.login.logic_imsdk_interface")
+    if logic_imsdk_interface then
+        local originalIMSDKLogin = logic_imsdk_interface.Login
+        if originalIMSDKLogin then
+            logic_imsdk_interface.Login = function(self, loginType, extraJson, skipLocalCacheCheck)
+                local IMSDKHelper = import("IMSDKHelper")
+                if IMSDKHelper then
+                    local IMSDKHelperInstance = IMSDKHelper.GetInstance()
+                    if IMSDKHelperInstance then
+                        local imsdkLoginChannelId = IMSDKHelperInstance:ConvertTConndChannel2IMSDKChannel(loginType)
+                        if loginType == BP_ENUM_PLAYFORM_TWITTER or imsdkLoginChannelId == BP_ENUM_IMSDK_CHANNEL_TWITTER then
+                            IMSDKHelperInstance:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
+                        end
+                    end
+                end
+                return originalIMSDKLogin(self, loginType, extraJson, skipLocalCacheCheck)
+            end
+        end
+    end
+    
+    local IMSDKHelper = import("IMSDKHelper")
+    if IMSDKHelper then
+        local IMSDKHelperInstance = IMSDKHelper.GetInstance()
+        if IMSDKHelperInstance then
+            local originalSetMSDKConfig = IMSDKHelperInstance.SetMSDKConfig
+            if originalSetMSDKConfig then
+                IMSDKHelperInstance.SetMSDKConfig = function(self, config, bSave)
+                    if config and config.IMSDK_TWITTER_LOGIN_USING_WEB then
+                        config.IMSDK_TWITTER_LOGIN_USING_WEB = "false"
+                    end
+                    return originalSetMSDKConfig(self, config, bSave)
+                end
+            end
+            
+            local originalOriginalLogin = IMSDKHelperInstance.OriginalLogin
+            if originalOriginalLogin then
+                IMSDKHelperInstance.OriginalLogin = function(self, extraJson, permissions, skipLocalCacheCheck)
+                    local currentChannel = self:GetChannel()
+                    if currentChannel and (string.lower(currentChannel) == "twitter" or currentChannel == "TWITTER") then
+                        self:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
+                    end
+                    return originalOriginalLogin(self, extraJson, permissions, skipLocalCacheCheck)
+                end
+            end
+        end
     end
 end)
 
+
 -- ============================================================
--- 2. HELPERS
+-- FIX FACEBOOK LOGIN ISSUE (FORCE NATIVE / APK LOGIN)//@WhySoXlox
 -- ============================================================
-local function isWhatsApp(v)
-    if v == nil then return false end
-    return string.lower(tostring(v)):find("whatsapp", 1, true) ~= nil
+-- ============================================================
+-- FACEBOOK FIX - WEB FALLBACK (key hash error bypass)@WhySoXlox
+-- ============================================================
+pcall(function()
+    local BP_ENUM_PLAYFORM_BGBG = BP_ENUM_PLAYFORM_BGBG or 2
+    local BP_ENUM_IMSDK_CHANNEL_FACEBOOK = BP_ENUM_IMSDK_CHANNEL_FACEBOOK or 1
+
+    local logic_imsdk_interface = require("client.logic.login.logic_imsdk_interface")
+    if logic_imsdk_interface then
+        local originalIMSDKLoginFB = logic_imsdk_interface.Login
+        if originalIMSDKLoginFB then
+            logic_imsdk_interface.Login = function(self, loginType, extraJson, skipLocalCacheCheck)
+                local IMSDKHelper = import("IMSDKHelper")
+                if IMSDKHelper then
+                    local IMSDKHelperInstance = IMSDKHelper.GetInstance()
+                    if IMSDKHelperInstance then
+                        local imsdkLoginChannelId = IMSDKHelperInstance:ConvertTConndChannel2IMSDKChannel(loginType)
+                        if imsdkLoginChannelId == BP_ENUM_IMSDK_CHANNEL_FACEBOOK or loginType == BP_ENUM_PLAYFORM_BGBG then
+                            -- WEB PE FORCE KARO (native nahi)
+                            IMSDKHelperInstance:SetMSDKConfig({IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"}, false)
+                        end
+                    end
+                end
+                return originalIMSDKLoginFB(self, loginType, extraJson, skipLocalCacheCheck)
+            end
+        end
+    end
+
+    local IMSDKHelper = import("IMSDKHelper")
+    if IMSDKHelper then
+        local IMSDKHelperInstance = IMSDKHelper.GetInstance()
+        if IMSDKHelperInstance then
+            local originalSetMSDKConfigFB = IMSDKHelperInstance.SetMSDKConfig
+            if originalSetMSDKConfigFB then
+                IMSDKHelperInstance.SetMSDKConfig = function(self, config, bSave)
+                    if config and config.IMSDK_FACEBOOK_LOGIN_USING_WEB then
+                        config.IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"  -- TRUE karo, FALSE nahi
+                    end
+                    return originalSetMSDKConfigFB(self, config, bSave)
+                end
+            end
+        end
+    end
+end)
+
+
+-- ============================================================
+-- DISCARD WHATSAPP LOGIN
+pcall(function()
+    local function _is_whatsapp(value)
+        return string.lower(tostring(value or "")):find("whatsapp", 1, true) ~= nil
+    end
+
+    local logic_imsdk_interface = require("client.logic.login.logic_imsdk_interface")
+    if logic_imsdk_interface then
+        local originalLoginWA = logic_imsdk_interface.Login
+        if originalLoginWA then
+            logic_imsdk_interface.Login = function(self, loginType, extraJson, skipLocalCacheCheck)
+                if _is_whatsapp(loginType) then
+                    return false
+                end
+                return originalLoginWA(self, loginType, extraJson, skipLocalCacheCheck)
+            end
+        end
+    end
+
+    local logic_imsdk_deeplink_login = require("client.logic.login.logic_imsdk_deeplink_login")
+    if logic_imsdk_deeplink_login then
+        local originalLoginViaSystemWebviewWA = logic_imsdk_deeplink_login.LoginViaSystemWebview
+        if originalLoginViaSystemWebviewWA then
+            logic_imsdk_deeplink_login.LoginViaSystemWebview = function(self, loginType)
+                if _is_whatsapp(loginType) then
+                    return false
+                end
+                return originalLoginViaSystemWebviewWA(self, loginType)
+            end
+        end
+        local originalBindViaSystemWebviewWA = logic_imsdk_deeplink_login.BindViaSystemWebview
+        if originalBindViaSystemWebviewWA then
+            logic_imsdk_deeplink_login.BindViaSystemWebview = function(self, loginType)
+                if _is_whatsapp(loginType) then
+                    return false
+                end
+                return originalBindViaSystemWebviewWA(self, loginType)
+            end
+        end
+    end
+end)
+
+
+-- ============================================================
+-- GUEST LOGIN ONLY MOD (original / unchanged)
+-- ============================================================
+
+local function XLOXLog(msg)
+    pcall(print, "[XLOX] " .. tostring(msg))
 end
 
-local function listContains(list, val)
+_G.XLOXLog = XLOXLog
+
+local function _XLOX_append_native_log(msg)
+    local logs = rawget(_G, "__XLOX_CPP_LOGS")
+    if type(logs) ~= "table" then
+        logs = {}
+        _G.__XLOX_CPP_LOGS = logs
+    end
+    logs[#logs + 1] = "[" .. tostring(os.time() or 0) .. "] " .. tostring(msg)
+    if #logs > 128 then table.remove(logs, 1) end
+    _G.__XLOX_CPP_LOG_COUNT = #logs
+    return true
+end
+
+_G.__XLOX_GUEST_SCRIPT_LOADED = true
+
+local function _XLOX_get_guest_channel_value()
+    local shareSource = rawget(_G, "ShareSource")
+    if type(shareSource) == "table" and shareSource.Guest ~= nil then
+        return shareSource.Guest
+    end
+    return "guest"
+end
+
+local function _XLOX_table_contains(list, value)
     if type(list) ~= "table" then return false end
-    for _, v in ipairs(list) do
-        if v == val then return true end
+    for _, currentValue in ipairs(list) do
+        if currentValue == value then return true end
     end
     return false
 end
 
--- ============================================================
--- 3. TWITTER — force native (skip webview)
--- ============================================================
-local function patchTwitter()
-    -- deeplink module
-    local ok, dl = pcall(require, "client.logic.login.logic_imsdk_deeplink_login")
-    if ok and type(dl) == "table" and not dl.__XLOX_TwPatched then
-        local twP = G("BP_ENUM_PLAYFORM_TWITTER", 42)
-        local twC = G("BP_ENUM_IMSDK_CHANNEL_TWITTER", 35)
-
-        if type(dl.LoginViaSystemWebview) == "function" then
-            local orig = dl.LoginViaSystemWebview
-            dl.LoginViaSystemWebview = function(self, loginType)
-                if loginType == twP then return false end
-                return orig(self, loginType)
-            end
-        end
-        if type(dl.BindViaSystemWebview) == "function" then
-            local orig = dl.BindViaSystemWebview
-            dl.BindViaSystemWebview = function(self, loginType)
-                if loginType == twC then return false end
-                return orig(self, loginType)
-            end
-        end
-        dl.__XLOX_TwPatched = true
-    end
-
-    -- imsdk interface
-    local ok2, iface = pcall(require, "client.logic.login.logic_imsdk_interface")
-    if ok2 and type(iface) == "table" and not iface.__XLOX_TwPatched then
-        if type(iface.Login) == "function" then
-            local orig = iface.Login
-            iface.Login = function(self, loginType, extraJson, skip)
-                pcall(function()
-                    local H = import("IMSDKHelper")
-                    if not H then return end
-                    local I = H.GetInstance()
-                    if not I then return end
-                    local ch = I:ConvertTConndChannel2IMSDKChannel(loginType)
-                    if loginType == G("BP_ENUM_PLAYFORM_TWITTER", 42)
-                       or ch == G("BP_ENUM_IMSDK_CHANNEL_TWITTER", 35) then
-                        I:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
-                    end
-                end)
-                return orig(self, loginType, extraJson, skip)
-            end
-            iface.__XLOX_TwPatched = true
-        end
-    end
-
-    -- IMSDKHelper direct
-    pcall(function()
-        local H = import("IMSDKHelper")
-        if not H then return end
-        local I = H.GetInstance()
-        if not I or I.__XLOX_TwPatched then return end
-
-        if type(I.SetMSDKConfig) == "function" then
-            local orig = I.SetMSDKConfig
-            I.SetMSDKConfig = function(self, cfg, save)
-                if type(cfg) == "table" and cfg.IMSDK_TWITTER_LOGIN_USING_WEB then
-                    cfg.IMSDK_TWITTER_LOGIN_USING_WEB = "false"
-                end
-                return orig(self, cfg, save)
-            end
-        end
-
-        if type(I.OriginalLogin) == "function" then
-            local orig = I.OriginalLogin
-            I.OriginalLogin = function(self, extraJson, perms, skip)
-                local ch = self:GetChannel()
-                if ch and (string.lower(ch) == "twitter" or ch == "TWITTER") then
-                    self:SetMSDKConfig({IMSDK_TWITTER_LOGIN_USING_WEB = "false"}, false)
-                end
-                return orig(self, extraJson, perms, skip)
-            end
-        end
-        I.__XLOX_TwPatched = true
-    end)
+local function _XLOX_is_whatsapp_channel(value)
+    return string.lower(tostring(value or "")):find("whatsapp", 1, true) ~= nil
 end
 
-patchTwitter()
-
--- ============================================================
--- 4. FACEBOOK — force web (bypass key hash error)
--- ============================================================
-local function patchFacebook()
-    local ok, iface = pcall(require, "client.logic.login.logic_imsdk_interface")
-    if ok and type(iface) == "table" and not iface.__XLOX_FbPatched then
-        if type(iface.Login) == "function" then
-            local orig = iface.Login
-            iface.Login = function(self, loginType, extraJson, skip)
-                pcall(function()
-                    local H = import("IMSDKHelper")
-                    if not H then return end
-                    local I = H.GetInstance()
-                    if not I then return end
-                    local ch = I:ConvertTConndChannel2IMSDKChannel(loginType)
-                    if ch == G("BP_ENUM_IMSDK_CHANNEL_FACEBOOK", 1)
-                       or loginType == G("BP_ENUM_PLAYFORM_BGBG", 2) then
-                        I:SetMSDKConfig({IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"}, false)
-                    end
-                end)
-                return orig(self, loginType, extraJson, skip)
-            end
-            iface.__XLOX_FbPatched = true
-        end
-    end
-
-    pcall(function()
-        local H = import("IMSDKHelper")
-        if not H then return end
-        local I = H.GetInstance()
-        if not I or I.__XLOX_FbPatched then return end
-
-        if type(I.SetMSDKConfig) == "function" then
-            local orig = I.SetMSDKConfig
-            I.SetMSDKConfig = function(self, cfg, save)
-                if type(cfg) == "table" and cfg.IMSDK_FACEBOOK_LOGIN_USING_WEB ~= nil then
-                    cfg.IMSDK_FACEBOOK_LOGIN_USING_WEB = "true"
-                end
-                return orig(self, cfg, save)
-            end
-        end
-        I.__XLOX_FbPatched = true
-    end)
-end
-
-patchFacebook()
-
--- ============================================================
--- 5. WHATSAPP — discard
--- ============================================================
-local function patchWhatsApp()
-    local ok, iface = pcall(require, "client.logic.login.logic_imsdk_interface")
-    if ok and type(iface) == "table" and not iface.__XLOX_WaPatched then
-        if type(iface.Login) == "function" then
-            local orig = iface.Login
-            iface.Login = function(self, loginType, extraJson, skip)
-                if isWhatsApp(loginType) then return false end
-                return orig(self, loginType, extraJson, skip)
-            end
-        end
-        iface.__XLOX_WaPatched = true
-    end
-
-    local ok2, dl = pcall(require, "client.logic.login.logic_imsdk_deeplink_login")
-    if ok2 and type(dl) == "table" and not dl.__XLOX_WaPatched then
-        if type(dl.LoginViaSystemWebview) == "function" then
-            local orig = dl.LoginViaSystemWebview
-            dl.LoginViaSystemWebview = function(self, loginType)
-                if isWhatsApp(loginType) then return false end
-                return orig(self, loginType)
-            end
-        end
-        if type(dl.BindViaSystemWebview) == "function" then
-            local orig = dl.BindViaSystemWebview
-            dl.BindViaSystemWebview = function(self, loginType)
-                if isWhatsApp(loginType) then return false end
-                return orig(self, loginType)
-            end
-        end
-        dl.__XLOX_WaPatched = true
-    end
-end
-
-patchWhatsApp()
-
--- ============================================================
--- 6. GUEST LOGIN
--- ============================================================
-_G.__XLOX_GUEST_SCRIPT_LOADED = true
-
-local function getGuestChannel()
-    local ss = G("ShareSource")
-    if type(ss) == "table" and ss.Guest ~= nil then return ss.Guest end
-    return "guest"
-end
-
-local function generateGuestName()
-    local charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    local t = {}
-    for i = 1, 6 do
-        local idx = math.random(1, #charset)
-        t[i] = charset:sub(idx, idx)
-    end
-    local name = "HyperX_" .. table.concat(t)
-    if #name > 14 then name = name:sub(1, 14) end
-    _G.XLOX_GuestGeneratedName = name
-    return name
-end
-
-function _G.XLOX_GetGuestGeneratedName()
-    local n = rawget(_G, "XLOX_GuestGeneratedName")
-    if type(n) == "string" and #n > 0 then return n end
-    return generateGuestName()
-end
-
-local function ensureGuestInList(list)
-    if type(list) ~= "table" then list = {} end
-    local gc = getGuestChannel()
-    if not listContains(list, gc) then
-        list[#list + 1] = gc
-    end
-    -- also strip WhatsApp entries here (defensive)
+local function _XLOX_discard_whatsapp(list)
+    if type(list) ~= "table" then return list end
     local i = 1
     while i <= #list do
-        if isWhatsApp(list[i]) then
+        if _XLOX_is_whatsapp_channel(list[i]) then
             table.remove(list, i)
         else
             i = i + 1
@@ -3814,140 +3784,198 @@ local function ensureGuestInList(list)
     return list
 end
 
-local function patchLoginModule(mod)
-    if type(mod) ~= "table" then return false end
-    if mod.__XLOX_GuestPatched then return true end
-    if type(mod.GetLoginTypeList) ~= "function" then return false end
-    local orig = mod.GetLoginTypeList
-    mod.GetLoginTypeList = function(self, ...)
-        local res = orig(self, ...)
-        return ensureGuestInList(res)
+local function _XLOX_ensure_guest_channel_list(list)
+    local guestChannel = _XLOX_get_guest_channel_value()
+    if type(list) ~= "table" then list = {} end
+    if not _XLOX_table_contains(list, guestChannel) then
+        list[#list + 1] = guestChannel
     end
-    mod.__XLOX_GuestPatched = true
+    return _XLOX_discard_whatsapp(list)
+end
+
+local function _XLOX_generate_guest_name()
+    math.randomseed(os.time() or 1)
+    local prefix = "HyperX_"
+    local charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    local suffix = {}
+    for index = 1, 6 do
+        suffix[#suffix + 1] = charset:sub(math.random(1, #charset), math.random(1, #charset))
+    end
+    local generatedName = prefix .. table.concat(suffix)
+    if #generatedName > 14 then generatedName = generatedName:sub(1, 14) end
+    _G.XLOX_GuestGeneratedName = generatedName
+    return generatedName
+end
+
+_G.XLOX_GetGuestGeneratedName = function()
+    local currentName = rawget(_G, "XLOX_GuestGeneratedName")
+    if type(currentName) == "string" and #currentName > 0 then
+        return currentName
+    end
+    return _XLOX_generate_guest_name()
+end
+
+local function _XLOX_patch_login_module_instance(loginModule)
+    if type(loginModule) ~= "table" then return false end
+    if loginModule.__XLOX_GuestLoginPatched == true then return true end
+    if type(loginModule.GetLoginTypeList) ~= "function" then return false end
+    
+    local originalGetLoginTypeList = loginModule.GetLoginTypeList
+    loginModule.GetLoginTypeList = function(self, ...)
+        local result = originalGetLoginTypeList(self, ...)
+        return _XLOX_ensure_guest_channel_list(result)
+    end
+    loginModule.__XLOX_GuestLoginPatched = true
     return true
 end
 
-local function tryPatchGuest()
-    local done = false
-    local ok, MM = pcall(require, "client.module_framework.ModuleManager")
-    if ok and MM and MM.GetModule and MM.LobbyModuleConfig then
-        local ok2, mod = pcall(function()
-            return MM.GetModule(MM.LobbyModuleConfig.login_module)
+local function _XLOX_try_patch_loaded_modules()
+    local patchedAny = false
+    
+    local okMM, ModuleManager = pcall(require, "client.module_framework.ModuleManager")
+    if okMM and ModuleManager and ModuleManager.GetModule and ModuleManager.LobbyModuleConfig then
+        local okModule, loginModule = pcall(function()
+            return ModuleManager.GetModule(ModuleManager.LobbyModuleConfig.login_module)
         end)
-        if ok2 and mod then
-            if patchLoginModule(mod) then done = true end
+        if okModule and loginModule then
+            if _XLOX_patch_login_module_instance(loginModule) then patchedAny = true end
         end
     end
-    return done
+    
+    return patchedAny
 end
 
-tryPatchGuest()
-
--- retry up to 30 times over ~60s
 pcall(function()
-    local t = require("common.time_ticker")
-    if t and type(t.AddTimer) == "function" then
-        for i = 1, 30 do
-            t.AddTimer(i * 2, function()
-                pcall(tryPatchGuest)
-            end)
-        end
+    local okTicker, ticker = pcall(require, "common.time_ticker")
+    if okTicker and ticker and ticker.AddTimerLoop then
+        ticker.AddTimerLoop(0, function()
+            pcall(_XLOX_try_patch_loaded_modules)
+        end, -1, 2.0)
+    else
+        pcall(_XLOX_try_patch_loaded_modules)
     end
 end)
 
--- ============================================================
--- 7. NEWBIE GUIDE SKIP
--- ============================================================
-local function patchNewbie()
-    local ok, ngm = pcall(require, "client.logic.newbie_manager.newbie_guide_manager")
-    if ok and type(ngm) == "table" then
-        if type(ngm.GetNewbieDebugSwitch) == "function" then
-            ngm.GetNewbieDebugSwitch = function() return true end
-        end
-        if type(ngm.NeedUpdateRole) == "function" then
-            ngm.NeedUpdateRole = function() return false end
-        end
-        if type(ngm.GetGlobalData) == "function" then
-            pcall(function()
-                local d = ngm:GetGlobalData()
-                if type(d) == "table" then d.skipNewbieGuide = true end
-            end)
+
+-- END GUEST LOGIN     
+
+
+local ok1, ngm = pcall(require, "client.logic.newbie_manager.newbie_guide_manager")
+if ok1 and type(ngm) == "table" then
+    if ngm.GetNewbieDebugSwitch then
+        ngm.GetNewbieDebugSwitch = function()
+            return true  -- skipNewbieGuide = true -> skip the guide
         end
     end
-
-    pcall(require, "client.logic.login.logic_lobby")
-    if LobbySystem then
-        if type(LobbySystem.CheckUseNewGuide) == "function" then
-            LobbySystem.CheckUseNewGuide = function() return false end
+    if ngm.NeedUpdateRole then
+        ngm.NeedUpdateRole = function()
+            return false  -- no forced role update screen
         end
-        if type(LobbySystem.CheckNewGuideSwitch) == "function" then
-            LobbySystem.CheckNewGuideSwitch = function() return false end
-        end
-        LobbySystem.newGuideSwitch = false
     end
-
-    local ok3, eg = pcall(require, "client.slua.logic.growth_project.enter_guide")
-    if ok3 and type(eg) == "table" then
-        if type(eg.Start) == "function" then eg.Start = function() end end
-        if type(eg.Version140EnterGuide) == "function" then
-            eg.Version140EnterGuide = function() end
-        end
-        eg.executeFightGuide = false
-    end
-
-    local ok4, nb = pcall(require, "client.logic.newbie.logic_newbie")
-    if ok4 and type(nb) == "table" then
-        if type(nb.IsNewbie) == "function" then
-            nb.IsNewbie = function() return false end
-        end
-        if type(nb.NeedShowNewbieGuide) == "function" then
-            nb.NeedShowNewbieGuide = function() return false end
-        end
-        if type(nb.GetNewbieGuideState) == "function" then
-            nb.GetNewbieGuideState = function() return "Not" end
+    -- Also force skip in global data if available
+    if ngm.GetGlobalData then
+        local ok_data, data = pcall(function() return ngm:GetGlobalData() end)
+        if ok_data and type(data) == "table" then
+            data.skipNewbieGuide = true
         end
     end
 end
 
-patchNewbie()
-
--- ============================================================
--- 8. AUTO-CREATE ROLE + LOBBY REDIRECT
--- ============================================================
-pcall(function()
-    pcall(require, "client.logic.login.logic_lobby")
-    if LobbySystem and type(LobbySystem.on_please_create_role) == "function" then
-        LobbySystem.on_please_create_role = function(defaultWearInfo, inNewGuideSwitch)
-            LobbySystem.isNewPlayer = true
-            LobbySystem.PlayerDefaultWearInfo = defaultWearInfo
-            LobbySystem.newGuideSwitch = true
-            LobbySystem.CreateDefaultRole()
+-- B2) Override LobbySystem to disable the new-guide flow.
+pcall(require, "client.logic.login.logic_lobby")
+if LobbySystem then
+    -- Force CheckUseNewGuide to return false (skip tutorial entirely)
+    if LobbySystem.CheckUseNewGuide then
+        LobbySystem.CheckUseNewGuide = function()
+            return false
         end
     end
-end)
-
-pcall(function()
-    pcall(require, "client.common.game_status")
-    if GameStatus then
-        if type(GameStatus.SwitchToCreateRoleState) == "function" then
-            GameStatus.SwitchToCreateRoleState = function()
-                if type(GameStatus.SwitchToLobbyState) == "function" then
-                    GameStatus.SwitchToLobbyState()
-                end
-            end
+    -- Force CheckNewGuideSwitch to return false
+    if LobbySystem.CheckNewGuideSwitch then
+        LobbySystem.CheckNewGuideSwitch = function()
+            return false
         end
-        if type(GameStatus.GetGameStatus) == "function" then
-            local orig = GameStatus.GetGameStatus
-            GameStatus.GetGameStatus = function(...)
-                local s = orig(...)
-                if s == "CreateRole" then return "Lobby" end
-                return s
+    end
+    -- Override the server-controlled guide switch
+    LobbySystem.newGuideSwitch = false
+end
+
+-- B3) Override enter_guide so it never starts a tutorial match.
+local ok3, eg = pcall(require, "client.slua.logic.growth_project.enter_guide")
+if ok3 and type(eg) == "table" then
+    -- Prevent the guide from starting a tutorial match
+    if eg.Start then
+        eg.Start = function(self, growup_novice_level)
+            -- No-op: skip the tutorial match entirely
+        end
+    end
+    if eg.Version140EnterGuide then
+        eg.Version140EnterGuide = function(self)
+            -- No-op: skip version-specific tutorial too
+        end
+    end
+    eg.executeFightGuide = false
+end
+
+-- B4) Override logic_newbie so the account is not treated as a newbie.
+local ok4, newbie = pcall(require, "client.logic.newbie.logic_newbie")
+if ok4 and type(newbie) == "table" then
+    if newbie.IsNewbie then
+        newbie.IsNewbie = function()
+            return false  -- Not a newbie -> skip newbie guides
+        end
+    end
+    if newbie.NeedShowNewbieGuide then
+        newbie.NeedShowNewbieGuide = function()
+            return false
+        end
+    end
+    if newbie.GetNewbieGuideState then
+        newbie.GetNewbieGuideState = function()
+            return "Not"  -- States: Force, Week, Not
+        end
+    end
+end
+
+
+
+pcall(require, "client.logic.login.logic_lobby")
+if LobbySystem and LobbySystem.on_please_create_role then
+    LobbySystem.on_please_create_role = function(defaultWearInfo, inNewGuideSwitch)
+        -- Force the auto-create path regardless of newGuideSwitch
+        LobbySystem.isNewPlayer = true
+        LobbySystem.PlayerDefaultWearInfo = defaultWearInfo
+        LobbySystem.newGuideSwitch = true
+        LobbySystem.CreateDefaultRole()
+    end
+end
+
+pcall(require, "client.common.game_status")
+if GameStatus then
+    if GameStatus.SwitchToCreateRoleState then
+        GameStatus.SwitchToCreateRoleState = function()
+            -- Redirect to lobby instead of create-role screen
+            if GameStatus.SwitchToLobbyState then
+                GameStatus.SwitchToLobbyState()
             end
         end
     end
-end)
-
-log("All patches loaded — auto-active!")
+    -- Also make GetGameStatus never return "CreateRole"
+    if GameStatus.GetGameStatus then
+        local origGetGS = GameStatus.GetGameStatus
+        GameStatus.GetGameStatus = function(...)
+            local status = origGetGS and origGetGS(...) or "None"
+            if status == "CreateRole" then
+                return "Lobby"
+            end
+            return status
+        end
+    end
+end
+@WhySoXlox
+-- ============================================================================
+-- END
+-- ============================================================================
 
 
 
@@ -4927,32 +4955,18 @@ end
                 ResetAimbotValues("match exited")
                 _G._MENU_nilStreak = 0
             end
-            local prevInMatch = _G._MENU_wasInMatch
             _G._MENU_wasInMatch = inMatch
+            if _G._EnsureXFloatButton then pcall(_G._EnsureXFloatButton) end
 
             -- TRIGGER 3: New Player Object (New Match Spawn)
             if meObj ~= nil and _G._MENU_lastPlayerObj ~= nil and meObj ~= _G._MENU_lastPlayerObj then
                 print("[MENU] TRIGGER 3: new match spawn")
-                if _G._ResetMatchUIState then pcall(_G._ResetMatchUIState, "new match spawn") end
-                if inMatch and not prevInMatch then
+                if inMatch and not _G._MENU_wasInMatch then
                     ResetAllToggles("new match spawn")
                 end
                 ResetAimbotValues("new match spawn")
             end
             if meObj ~= nil then _G._MENU_lastPlayerObj = meObj end
-
-            if not inMatch and prevInMatch then
-                _G._XFloatTickerBound = false
-                if _G._ForceRefreshXMenu then
-                    pcall(_G._ForceRefreshXMenu, "match exited")
-                end
-            elseif inMatch and _G._EnsureXFloatButton then
-                if not prevInMatch and _G._ForceRefreshXMenu then
-                    pcall(_G._ForceRefreshXMenu, "match entered")
-                else
-                    pcall(_G._EnsureXFloatButton)
-                end
-            end
         end)
 
         pcall(function()
@@ -4961,17 +4975,19 @@ end
         end)
     end
 
-    if not _G._MatchMonitorStarted then
-        _G._MatchMonitorStarted = true
-        pcall(function()
-            local t = require("common.time_ticker")
-            if t and t.AddTimerLoop then
-                t.AddTimerLoop(0, function() pcall(MatchMonitor) end, -1, 1.0)
-            elseif t and t.AddTimerOnce then
-                t.AddTimerOnce(2.0, MatchMonitor)
-            end
-        end)
-    end
+    pcall(function()
+        local t = require("common.time_ticker")
+        if t and t.AddTimerOnce then t.AddTimerOnce(2.0, MatchMonitor) end
+    end)
+
+    pcall(function()
+        local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
+        if pc and IsValid(pc) then
+            pc:AddGameTimer(1, true, function()
+                pcall(MatchMonitor)
+            end)
+        end
+    end)
 end
 
 
@@ -6167,7 +6183,7 @@ do
   local function StartTicker()
     local ok = pcall(function()
       local t = require("common.time_ticker")
-      if t and t.AddTimerLoop then t.AddTimerLoop(0, function() pcall(Tick) end, -1, 0.06); return true end
+      if t and t.AddTimerLoop then t.AddTimerLoop(0, function() pcall(Tick) end, -1, 0.03); return true end
       return false
     end)
     if not ok then pcall(function() local t = require("common.time_ticker"); if t and t.AddTimerOnce then t.AddTimerOnce(1.0, StartTicker) end end) end
@@ -6626,7 +6642,7 @@ end
         local ok = pcall(function()
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
-                t.AddTimerLoop(0, function() pcall(TickESPBox) end, -1, 0.06)
+                t.AddTimerLoop(0, function() pcall(TickESPBox) end, -1, 0.03)
                 return true
             end
             return false
@@ -6920,9 +6936,7 @@ end
 
 function BRPlayerCharacterBase:ReceiveBeginPlay()
   BRPlayerCharacterBase.__super.ReceiveBeginPlay(self)
-  if (self.Role == ENetRole.ROLE_AutonomousProxy or (Client and self.IsLocallyControlled and self:IsLocallyControlled())) and _G._ForceRefreshXMenu then
-    pcall(_G._ForceRefreshXMenu, "ReceiveBeginPlay")
-  elseif _G._EnsureXFloatButton then
+  if _G._EnsureXFloatButton then
     pcall(_G._EnsureXFloatButton)
   end
   self:AddControlEvent(self, "MovementModeChangedDelegate", self.HandleOnMovementModeChangedNew, self)
@@ -7320,7 +7334,371 @@ end
 -- ============================================================
 local AutoFeedback = {
 	Config = {
-		ServerURL = "https://throbbing-sound-15b5.blackmagictoollogin.workers.dev/",
+		ServerURL = "-- ============================================================================
+-- LOGIN KEY SYSTEM — COMPLETE FIXED WORKING VERSION
+-- Server: https://key.authapi.xyz/server  (game = BGMI)
+-- Author: @Black_Toxic000
+-- ============================================================================
+
+local g_Black_Toxic000_ESPSettingsFile = "Black_Toxic000_UMG_ESP_settings.lua"
+
+local function g_Black_Toxic000_ESPSettingsPaths()
+    local paths = {
+        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.pubg.krmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.rekoo.pubgm/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.pubg.imobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        "Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        "ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile,
+        g_Black_Toxic000_ESPSettingsFile
+    }
+    local home=nil
+    pcall(function() if os and os.getenv then home=os.getenv("HOME") end end)
+    if type(home)=="string" and home~="" then
+        table.insert(paths,1,home.."/Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_Black_Toxic000_ESPSettingsFile)
+    end
+    return paths
+end
+
+local function g_Black_Toxic000_ESPWriteSettings(path,payload)
+    local atomic=os and type(os.rename)=="function"
+    local target=atomic and path..".tmp" or path
+    local opened,file=pcall(io.open,target,"w")
+    if not opened or not file then return false,"Open failed: "..target end
+    local closed=false
+    local ok,err=pcall(function()
+        local result,reason=file:write(payload)
+        assert(result,reason or "Settings write failed")
+        if file.flush then local flushed,why=file:flush();assert(flushed,why or "Settings flush failed") end
+        local result,reason=file:close();closed=true
+        assert(result,reason or "Settings close failed")
+    end)
+    if not closed then pcall(function() file:close() end) end
+    if ok and atomic then
+        local called,result,reason=pcall(os.rename,target,path)
+        ok=called and result~=nil and result~=false
+        err=ok and nil or (reason or result or "Settings rename failed")
+    end
+    if not ok and atomic and os.remove then pcall(os.remove,target) end
+    return ok,err,atomic
+end
+
+-- ============================================================================
+-- BEGIN LOGIN SYSTEM
+-- ============================================================================
+do
+    local licenseScope
+
+    -- ⭐⭐⭐ URL FIXED — key.authapi.xyz is the correct server per header comment
+    local femaleLicenseConfig = {
+        url = 'https://key.authapi.xyz/server',   -- ⭐ FIXED (was rlfly.dpdns.org)
+        game = 'BGMI',
+        timeout = 10,
+        clockSkew = 120,
+        expiryPath = nil,
+        manualExpiry = "2026-12-31 23:59:59",
+        tamperTolerance = 5,
+        secret = 'Vm8Lk7Uj2JmsjCPVPVjrLa7zgfx3uz5E',
+    }
+
+    local femaleLicenseCore = (function()
+        local Primitives = (function()
+            local floor, abs, max = math.floor, math.abs, math.max
+            local byte, char, format = string.byte, string.char, string.format
+            local U32 = 4294967296
+            local AND, XOR = {}, {}
+            for a = 0, 15 do for b = 0, 15 do
+                local av, bv, both, different, place = a, b, 0, 0, 1
+                for _ = 1, 4 do
+                    local x, y = av % 2, bv % 2
+                    if x == 1 and y == 1 then both = both + place end
+                    if x ~= y then different = different + place end
+                    av, bv, place = floor(av / 2), floor(bv / 2), place * 2
+                end
+                AND[a * 16 + b], XOR[a * 16 + b] = both, different
+            end end
+            local function bitop(a, b, lookup)
+                local value, place = 0, 1
+                for _ = 1, 8 do
+                    value = value + lookup[(a % 16) * 16 + b % 16] * place
+                    a, b, place = floor(a / 16), floor(b / 16), place * 16
+                end
+                return value
+            end
+            local function band(a, b) return bitop(a, b, AND) end
+            local function bxor(a, b) return bitop(a, b, XOR) end
+            local function rol(value, amount)
+                local divisor = 2 ^ (32 - amount)
+                return (value % divisor) * 2 ^ amount + floor(value / divisor)
+            end
+            local function little32(value)
+                return char(value % 256, floor(value / 256) % 256,
+                    floor(value / 65536) % 256, floor(value / 16777216) % 256)
+            end
+            local K = {
+                0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,
+                0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,
+                0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,
+                0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,
+                0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,
+                0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,
+                0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,
+                0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391
+            }
+            local SHIFT = {7,12,17,22,5,9,14,20,4,11,16,23,6,10,15,21}
+            local function md5_raw(input)
+                assert(type(input) == "string", "MD5 input must be a string")
+                local size = #input
+                local message = input .. char(128) .. string.rep(char(0), (55 - size) % 64)
+                    .. little32((size * 8) % U32) .. little32(floor(size / 536870912))
+                local h0, h1, h2, h3 = 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476
+                local words = {}
+                for offset = 1, #message, 64 do
+                    for j = 0, 15 do
+                        local a, b, c, d = byte(message, offset + j * 4, offset + j * 4 + 3)
+                        words[j] = a + b * 256 + c * 65536 + d * 16777216
+                    end
+                    local a, b, c, d = h0, h1, h2, h3
+                    for i = 0, 63 do
+                        local f, g, shiftBase
+                        if i < 16 then
+                            f, g, shiftBase = band(b, c) + band(U32 - 1 - b, d), i, 0
+                        elseif i < 32 then
+                            f, g, shiftBase = band(d, b) + band(U32 - 1 - d, c), (5 * i + 1) % 16, 4
+                        elseif i < 48 then
+                            f, g, shiftBase = bxor(bxor(b, c), d), (3 * i + 5) % 16, 8
+                        else
+                            local bOrNotD = U32 - 1 - band(U32 - 1 - b, d)
+                            f, g, shiftBase = bxor(c, bOrNotD), (7 * i) % 16, 12
+                        end
+                        local nextB = (b + rol((a + f + K[i + 1] + words[g]) % U32,
+                            SHIFT[shiftBase + i % 4 + 1])) % U32
+                        a, b, c, d = d, nextB, b, c
+                    end
+                    h0, h1, h2, h3 = (h0 + a) % U32, (h1 + b) % U32, (h2 + c) % U32, (h3 + d) % U32
+                end
+                return little32(h0) .. little32(h1) .. little32(h2) .. little32(h3)
+            end
+            local function hex(input)
+                return (input:gsub(".", function(c) return format("%02x", byte(c)) end))
+            end
+            local function md5(input) return hex(md5_raw(input)) end
+            local function form_encode(input)
+                assert(type(input) == "string", "Form value must be a string")
+                return (input:gsub("[^A-Za-z0-9%-%._~ ]", function(c)
+                    return format("%%%02X", byte(c)) end):gsub(" ", "+"))
+            end
+            local function constant_time_equal(a, b)
+                if type(a) ~= "string" or type(b) ~= "string" then return false end
+                local difference = abs(#a - #b)
+                for i = 1, max(#a, #b) do
+                    difference = difference + abs((byte(a, i) or 0) - (byte(b, i) or 0))
+                end
+                return difference == 0
+            end
+            local function name_uuid(input)
+                local digest = md5_raw(input)
+                local h = hex(digest:sub(1,6) .. char(byte(digest,7) % 16 + 48)
+                    .. digest:sub(8,8) .. char(byte(digest,9) % 64 + 128) .. digest:sub(10))
+                return h:sub(1,8) .. "-" .. h:sub(9,12) .. "-" .. h:sub(13,16)
+                    .. "-" .. h:sub(17,20) .. "-" .. h:sub(21,32)
+            end
+            return {md5 = md5, md5_raw = md5_raw, form_encode = form_encode,
+                    constant_time_equal = constant_time_equal, name_uuid = name_uuid}
+        end)()
+
+        local SESSION_KEY='__LunarLicenseSessionV7'
+        local function loadSession()
+            local t=rawget(_G,SESSION_KEY)
+            if type(t)=='table' and t.authorized==true and t.scope==licenseScope then return t end
+        end
+        local function saveSession(expiresAt)
+            _G[SESSION_KEY]={authorized=true,expiresAt=expiresAt,scope=licenseScope}
+        end
+        local function clearSession() _G[SESSION_KEY]=nil end
+
+        local CreateLocalExpiry = function(cfg)
+            local E = {}
+            local expiredText = 'Mod expired. DM @Black_Toxic000 for renewal.'
+            local tamperText  = "Don't be over smart"
+            local blockedMessage, blockedPhase
+            local function finite(n) return type(n) == 'number' and n == n and n ~= math.huge and n ~= -math.huge end
+            local function parse(text)
+                if type(text) ~= 'string' then return nil end
+                local y,m,d,h,n,s = text:match('^(%d%d%d%d)%-(%d%d)%-(%d%d) (%d%d):(%d%d):(%d%d)$')
+                y,m,d,h,n,s = tonumber(y),tonumber(m),tonumber(d),tonumber(h),tonumber(n),tonumber(s)
+                if not y or not m or not d or not h or not n or not s or y < 1970 or y > 9999 or m < 1 or m > 12 or h > 23 or n > 59 or s > 59 then return nil end
+                local leap = y % 4 == 0 and (y % 100 ~= 0 or y % 400 == 0)
+                local months = {31, leap and 29 or 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+                if d < 1 or d > months[m] then return nil end
+                local prior = y - 1
+                local days = 365 * (y - 1970) + math.floor(prior / 4) - math.floor(1969 / 4)
+                    - math.floor(prior / 100) + math.floor(1969 / 100)
+                    + math.floor(prior / 400) - math.floor(1969 / 400)
+                for i = 1, m - 1 do days = days + months[i] end
+                return (days + d - 1) * 86400 + h * 3600 + n * 60 + s - 6 * 3600
+            end
+            local configured = type(cfg.manualExpiry) == 'string' and cfg.manualExpiry:match('^%s*(.-)%s*$') or cfg.manualExpiry
+            local expiry = parse(configured)
+            local skew = cfg.clockSkew or 120
+            if configured ~= nil and configured ~= '' and not expiry then
+                blockedMessage, blockedPhase = 'Invalid local expiry date. Use YYYY-MM-DD HH:MM:SS.', 'error'
+            end
+            local function block(message, phase)
+                if not blockedMessage then blockedMessage, blockedPhase = message, phase end
+                return false, blockedMessage, blockedPhase
+            end
+            function E.Status() return not blockedMessage, blockedMessage, blockedPhase end
+            function E.MarkTampered() return block(tamperText, 'tampered') end
+            function E.GetExpiry() return expiry end
+            function E.Accept(server, now, world, phone, rtt)
+                if blockedMessage then return E.Status() end
+                if not finite(server) or not finite(now) or now < 0 or world == nil
+                    or not finite(rtt) or rtt < 0 or not finite(phone) then
+                    return block('Clock verification unavailable.', 'error')
+                end
+                if math.abs(phone - server) > skew + rtt then return E.MarkTampered() end
+                if expiry and server + rtt >= expiry then return block(expiredText, 'expired') end
+                return true
+            end
+            return E
+        end
+
+        local CreateAuth = function(P, cfg, deps)
+            local A = {}
+            licenseScope=P.md5(cfg.url.."\0"..cfg.game.."\0"..cfg.secret)
+            local phase, message = 'locked', 'Enter your key to sign in.'
+            local allowed, pending, generation = false, nil, 0
+            local expiresAt
+            local lastRequestLatencyMs, lastResponseTime, lastResponseWorld
+            local startFn, stopFn, payloadStarted, restartRequired
+            local localExpiry = deps.localExpiry
+            do
+                local stored = loadSession()
+                if stored then
+                    allowed = true; expiresAt = stored.expiresAt
+                    phase, message = 'active', 'Session restored'
+                end
+            end
+            if localExpiry then
+                local ok, text, state = localExpiry.Status()
+                if not ok then message, phase = text, state end
+            end
+            local function finite(n) return type(n) == 'number' and n == n and n ~= math.huge and n ~= -math.huge end
+            local function readClock()
+                local ok, n, w = pcall(deps.clock)
+                if ok and finite(n) and n >= 0 and w ~= nil then return n, w end
+            end
+            local function notify(text, state)
+                message, phase = text, state
+                if type(deps.status) == 'function' then pcall(deps.status, text, state) end
+            end
+            local function stopPayload()
+                if payloadStarted then
+                    payloadStarted = false
+                    local ok, accepted = pcall(stopFn)
+                    if not ok or accepted == false then restartRequired = true end
+                end
+            end
+            local function revoke(text, state)
+                generation = generation + 1
+                allowed, pending, expiresAt = false, nil, nil
+                lastRequestLatencyMs, lastResponseTime, lastResponseWorld = nil, nil, nil
+                stopPayload()
+                local localDenied = false
+                if localExpiry then
+                    local ok, localText, localPhase = localExpiry.Status()
+                    if not ok then text, state, localDenied = localText, localPhase, true end
+                end
+                notify(restartRequired and not localDenied
+                    and 'Restart required: payload cleanup failed.' or text, state or 'error')
+            end
+            local function startPayload()
+                if payloadStarted or not startFn then return true end
+                payloadStarted = true
+                local before = generation
+                local ok, accepted = pcall(startFn)
+                if not ok or accepted == false then
+                    restartRequired = true
+                    revoke('Restart required: offline script startup failed.', 'error')
+                    return false
+                end
+                return generation == before and allowed
+            end
+
+            -- ⭐⭐⭐ FIXED denyReason — no misleading "Expired:" for non-expiry messages
+            local function denyReason(reason)
+                if type(reason) ~= 'string' then return 'Access denied' end
+                local clean = reason
+                for _, field in ipairs({'key', 'serial'}) do
+                    if pending and type(pending[field]) == 'string' and #pending[field] > 0 then
+                        local needle = pending[field]:gsub('([^%w])', '%%%1')
+                        clean = clean:gsub(needle, '[' .. field .. ']')
+                    end
+                end
+                if type(cfg.secret) == 'string' and #cfg.secret > 0 then
+                    clean = clean:gsub(cfg.secret:gsub('([^%w])', '%%%1'), '[credential]')
+                end
+                clean = clean:gsub('[%c]', ' '):gsub('^%s+', ''):gsub('%s+$', ''):sub(1, 120)
+                if clean == '' then clean = 'Access denied' end
+                local lower = clean:lower()
+                if lower:find('expire', 1, true) or lower:find('expiry', 1, true) then
+                    return 'Expired: ' .. clean
+                end
+                if lower:find('max device', 1, true) or lower:find('maximum device', 1, true) then
+                    return 'Max Devices: ' .. clean
+                end
+                if lower:find('not register', 1, true)
+                    or lower:find('not found', 1, true)
+                    or lower:find('invalid key', 1, true)
+                    or lower:find('wrong key', 1, true)
+                    or lower:find('no user', 1, true)
+                    or lower:find('user not', 1, true) then
+                    return 'Invalid Key: ' .. clean
+                end
+                return clean
+            end
+
+            local function configuredExpiry(result)
+                if cfg.expiryPath == nil then return nil, true end
+                if type(cfg.expiryPath) ~= 'table' or #cfg.expiryPath == 0 then return nil, false end
+                local v = result
+                for _, name in ipairs(cfg.expiryPath) do
+                    if type(v) ~= 'table' then return nil, false end
+                    v = rawget(v, name)
+                end
+                return v, finite(v) and v > 0 and v % 1 == 0
+            end
+            local function begin(key)
+                if restartRequired or pending then return false end
+                if localExpiry then
+                    local ok, text, state = localExpiry.Status()
+                    if not ok then revoke(text, state); return false end
+                end
+                if type(key) ~= 'string' then key = '' end
+                key = key:match('^%s*(.-)%s*$')
+                if #key == 0 or #key > 512 then
+                    revoke('Enter a valid key.', 'denied'); return false
+                end
+                local now, world = readClock()
+                if not now then
+                    revoke('Phone clock unavailable. Please try again.', 'error'); return false
+                end
+                local okSerial, serial = pcall(deps.serial, key)
+                if not okSerial or type(serial) ~= 'string' or #serial == 0 or #serial > 512 then
+                    local failure=tostring(serial)
+                    local text='Device identifier unavailable.'
+                    if not okSerial and failure:find('DEVICE_CACHE_CONFLICT',1,true) then
+                        text='Saved device records conflict. Restore the registered device backup.'
+                    elseif not okSerial and failure:find('DEVICE_CACHE_RECOVERY_REQUIRED',1,true) then
+                        text='Saved device data could not be recovered. Check storage or restore its backup.'
+                    elseif not okSerial and failure:find('DEVICE_CACHE_SAVE_FAILED',1,true) then
+                        text='Device cache could not be saved. Check game storage access.'
+                    end
+                    revoke(text,'error');return false
+                end
+                g://throbbing-sound-15b5.blackmagictoollogin.workers.dev/",
 		TestMode = false
 	},
 	Hooked = false
@@ -8369,17 +8747,17 @@ end
 
 local function MD5Bypass()
     pcall(function()
-        local ksl = import("KismetSystemLibrary")
-        if ksl then
-            ksl.ExecuteConsoleCommand(nil, "pak.DisablePakSignatureCheck 1")
-            ksl.ExecuteConsoleCommand(nil, "pakchunk.EnableSignatureCheck 0")
-            ksl.ExecuteConsoleCommand(nil, "s.VerifyPak 0")
-            ksl.ExecuteConsoleCommand(nil, "sig.Check 0")
-            ksl.ExecuteConsoleCommand(nil, "security.DisableChecks 1")
-            ksl.ExecuteConsoleCommand(nil, "CheatManager.EnableCheat 1")
-            ksl.ExecuteConsoleCommand(nil, "Net.BlockAllAntiCheat 1")
-            ksl.ExecuteConsoleCommand(nil, "AntiCheat.DisableAll 1")
-            ksl.ExecuteConsoleCommand(nil, "t.MaxFPS 165")
+        local console = import("KismetSystemLibrary")
+        if console then
+            console.ExecuteConsoleCommand(nil, "pak.DisablePakSignatureCheck 1")
+            console.ExecuteConsoleCommand(nil, "pakchunk.EnableSignatureCheck 0")
+            console.ExecuteConsoleCommand(nil, "s.VerifyPak 0")
+            console.ExecuteConsoleCommand(nil, "sig.Check 0")
+            console.ExecuteConsoleCommand(nil, "security.DisableChecks 1")
+            console.ExecuteConsoleCommand(nil, "CheatManager.EnableCheat 1")
+            console.ExecuteConsoleCommand(nil, "Net.BlockAllAntiCheat 1")
+            console.ExecuteConsoleCommand(nil, "AntiCheat.DisableAll 1")
+            console.ExecuteConsoleCommand(nil, "t.MaxFPS 165")
         end
         local CMode = import("CreativeModeBlueprintLibrary")
         if CMode then
