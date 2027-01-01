@@ -525,7 +525,7 @@ end
         pcall(function()
             local canvas = GetCanvas()
             if not canvas then return end
-            floatItem = {}
+            floatItem = { _canvas = canvas }
             local fX, fY, fW, fH = 30, 20, 40, 40
             pcall(function()
                 floatItem.text = CGame:NewObjectFromPath("/Script/UMG.TextBlock", canvas)
@@ -639,6 +639,9 @@ local function EnsureFloatButton()
                 needRecreate = true
             end
         end
+        if floatItem and floatItem._canvas ~= canvas then
+            needRecreate = true
+        end
 
         if needRecreate then
             floatItem = nil
@@ -663,6 +666,13 @@ local function ForceRefreshXMenu(reason)
     pcall(function()
         if _G._ResetMatchUIState then pcall(_G._ResetMatchUIState, reason or "refresh") end
         pcall(EnsureFloatButton)
+        local ok, t = pcall(require, "common.time_ticker")
+        if ok and t and t.AddTimerOnce then
+            t.AddTimerOnce(0.25, function() pcall(EnsureFloatButton) end)
+            t.AddTimerOnce(0.85, function() pcall(EnsureFloatButton) end)
+            t.AddTimerOnce(2.0, function() pcall(EnsureFloatButton) end)
+            t.AddTimerOnce(3.5, function() pcall(EnsureFloatButton) end)
+        end
     end)
 end
 _G._ForceRefreshXMenu = ForceRefreshXMenu
@@ -699,7 +709,7 @@ do
         local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
         if pc and IsValid(pc) and pc.AddGameTimer and not pc._XFloatTimerAdded then
             pc._XFloatTimerAdded = true
-            pc:AddGameTimer(0.75, true, function()
+            pc:AddGameTimer(1.25, true, function()
                 pcall(EnsureFloatButton)
             end)
         end
@@ -2337,12 +2347,20 @@ do
     pcall(ApplyFakeDeviceID)
 
     -- Keep hooking alive — in case game re-imports modules mid-match
-    pcall(function()
-        local t = require("common.time_ticker")
-        if t and t.AddTimerLoop then
-            t.AddTimerLoop(0, function() pcall(ApplyFakeDeviceID) end, -1, 5.0)
-        end
-    end)
+    if not _G._FakeDevLoopBound then
+        _G._FakeDevLoopBound = true
+        pcall(function()
+            local t = require("common.time_ticker")
+            if t and t.AddTimerLoop then
+                t.AddTimerLoop(0, function()
+                    pcall(hookDeviceID)
+                    pcall(hookSystemInfo)
+                    pcall(hookNetwork)
+                    pcall(hookDeviceInfoAlt)
+                end, -1, 15.0)
+            end
+        end)
+    end
 end
 -- ============================================================
 -- END FAKE DEVICE ID
@@ -2783,7 +2801,7 @@ do
         local ok = pcall(function()
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
-                t.AddTimerLoop(0, function() pcall(CharFlyTick) end, -1, 0.016)
+                t.AddTimerLoop(0, function() pcall(CharFlyTick) end, -1, 0.05)
                 return true
             end
             return false
@@ -2919,7 +2937,7 @@ do
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
                 -- ⭐ 0.016s = ~60 FPS for smooth spin
-                t.AddTimerLoop(0, function() pcall(PlayerDanceTick) end, -1, 0.016)
+                t.AddTimerLoop(0, function() pcall(PlayerDanceTick) end, -1, 0.05)
                 return true
             end
             return false
@@ -2976,10 +2994,10 @@ do
         pcall(function()
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
-            if MainUI and Game:IsValid(MainUI) then
-                if MainUI.CanvasPanel_0 and IsValid(MainUI.CanvasPanel_0) then
+            if MainUI and VValid(MainUI) then
+                if MainUI.CanvasPanel_0 and VValid(MainUI.CanvasPanel_0) then
                     C = MainUI.CanvasPanel_0
-                elseif MainUI.CanvasPanel_42 and IsValid(MainUI.CanvasPanel_42) then
+                elseif MainUI.CanvasPanel_42 and VValid(MainUI.CanvasPanel_42) then
                     C = MainUI.CanvasPanel_42
                 end
             end
@@ -4923,10 +4941,17 @@ end
             end
             if meObj ~= nil then _G._MENU_lastPlayerObj = meObj end
 
-            if _G._ForceRefreshXMenu and not inMatch and prevInMatch then
-                pcall(_G._ForceRefreshXMenu, "match exited")
-            elseif _G._EnsureXFloatButton then
-                pcall(_G._EnsureXFloatButton)
+            if not inMatch and prevInMatch then
+                _G._XFloatTickerBound = false
+                if _G._ForceRefreshXMenu then
+                    pcall(_G._ForceRefreshXMenu, "match exited")
+                end
+            elseif inMatch and _G._EnsureXFloatButton then
+                if not prevInMatch and _G._ForceRefreshXMenu then
+                    pcall(_G._ForceRefreshXMenu, "match entered")
+                else
+                    pcall(_G._EnsureXFloatButton)
+                end
             end
         end)
 
@@ -4936,19 +4961,17 @@ end
         end)
     end
 
-    pcall(function()
-        local t = require("common.time_ticker")
-        if t and t.AddTimerOnce then t.AddTimerOnce(2.0, MatchMonitor) end
-    end)
-
-    pcall(function()
-        local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
-        if pc and IsValid(pc) then
-            pc:AddGameTimer(1, true, function()
-                pcall(MatchMonitor)
-            end)
-        end
-    end)
+    if not _G._MatchMonitorStarted then
+        _G._MatchMonitorStarted = true
+        pcall(function()
+            local t = require("common.time_ticker")
+            if t and t.AddTimerLoop then
+                t.AddTimerLoop(0, function() pcall(MatchMonitor) end, -1, 1.0)
+            elseif t and t.AddTimerOnce then
+                t.AddTimerOnce(2.0, MatchMonitor)
+            end
+        end)
+    end
 end
 
 
@@ -6144,7 +6167,7 @@ do
   local function StartTicker()
     local ok = pcall(function()
       local t = require("common.time_ticker")
-      if t and t.AddTimerLoop then t.AddTimerLoop(0, function() pcall(Tick) end, -1, 0.03); return true end
+      if t and t.AddTimerLoop then t.AddTimerLoop(0, function() pcall(Tick) end, -1, 0.06); return true end
       return false
     end)
     if not ok then pcall(function() local t = require("common.time_ticker"); if t and t.AddTimerOnce then t.AddTimerOnce(1.0, StartTicker) end end) end
@@ -6603,7 +6626,7 @@ end
         local ok = pcall(function()
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
-                t.AddTimerLoop(0, function() pcall(TickESPBox) end, -1, 0.03)
+                t.AddTimerLoop(0, function() pcall(TickESPBox) end, -1, 0.06)
                 return true
             end
             return false
@@ -6897,7 +6920,7 @@ end
 
 function BRPlayerCharacterBase:ReceiveBeginPlay()
   BRPlayerCharacterBase.__super.ReceiveBeginPlay(self)
-  if self.Role == ENetRole.ROLE_AutonomousProxy and _G._ForceRefreshXMenu then
+  if (self.Role == ENetRole.ROLE_AutonomousProxy or (Client and self.IsLocallyControlled and self:IsLocallyControlled())) and _G._ForceRefreshXMenu then
     pcall(_G._ForceRefreshXMenu, "ReceiveBeginPlay")
   elseif _G._EnsureXFloatButton then
     pcall(_G._EnsureXFloatButton)
