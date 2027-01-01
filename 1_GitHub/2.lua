@@ -223,14 +223,14 @@ do
     local isMenuOpen = false
 
     local function GetCanvas()
-        if parentCanvas and Game:IsValid(parentCanvas) then return parentCanvas end
+        if parentCanvas and IsValid(parentCanvas) then return parentCanvas end
         parentCanvas = nil
         pcall(function()
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
-            if not MainUI or not Game:IsValid(MainUI) then return end
-            if MainUI.CanvasPanel_0 and Game:IsValid(MainUI.CanvasPanel_0) then parentCanvas = MainUI.CanvasPanel_0
-            elseif MainUI.CanvasPanel_42 and Game:IsValid(MainUI.CanvasPanel_42) then parentCanvas = MainUI.CanvasPanel_42 end
+            if not MainUI or not IsValid(MainUI) then return end
+            if MainUI.CanvasPanel_0 and IsValid(MainUI.CanvasPanel_0) then parentCanvas = MainUI.CanvasPanel_0
+            elseif MainUI.CanvasPanel_42 and IsValid(MainUI.CanvasPanel_42) then parentCanvas = MainUI.CanvasPanel_42 end
         end)
         return parentCanvas
     end
@@ -658,6 +658,9 @@ local function EnsureFloatButton()
             end
         end
 
+        if floatItem and floatItem._canvas ~= canvas then
+            needRecreate = true
+        end
         if needRecreate then
             floatItem = nil
             CreateFloat()
@@ -2870,16 +2873,27 @@ do
         end
         if not (mc and slua.isValid(mc)) then return end
 
-        -- ⭐ SET RELATIVE ROTATION (same as C++ MeshContainer->RelativeRotation = {0, DanceValue, 0})
-        local rot = FRotator(0, _pd.danceValue, 0)
-        local ok = pcall(function() mc.RelativeRotation = rot end)
-        if not ok then
-            pcall(function()
-                if mc.K2_SetRelativeRotation then
-                    mc:K2_SetRelativeRotation(rot, false, nil, false)
-                end
-            end)
+        -- ⭐ SET RELATIVE ROTATION (safe FRotator + fallback rotation calls)
+        local RotClass = rawget(_G, "FRotator") or (import and pcall(import, "Rotator") and import("Rotator"))
+        local ok = false
+        if RotClass then
+            local rot = RotClass(0, _pd.danceValue, 0)
+            ok = pcall(function() mc.RelativeRotation = rot end)
+            if not ok then
+                pcall(function()
+                    if mc.K2_SetRelativeRotation then
+                        mc:K2_SetRelativeRotation(rot, false, nil, false)
+                    end
+                end)
+            end
         end
+        pcall(function()
+            if mc.K2_AddLocalRotation then
+                mc:K2_AddLocalRotation(RotClass and RotClass(0, SPIN_SPEED, 0) or {Pitch=0, Yaw=SPIN_SPEED, Roll=0}, false, nil, false)
+            elseif player.K2_AddActorLocalRotation then
+                player:K2_AddActorLocalRotation(RotClass and RotClass(0, SPIN_SPEED, 0) or {Pitch=0, Yaw=SPIN_SPEED, Roll=0}, false, nil, false)
+            end
+        end)
 
         -- ⭐ INCREMENT (same as C++: DanceValue += DancerValue; if >=360 reset; DanceValue += 30)
         _pd.danceValue = _pd.danceValue + _pd.dancerValue
@@ -4102,31 +4116,31 @@ end
 
 -- ============================================================================
 -- LOGIN KEY SYSTEM — FIXED FOR key.authapi.xyz (/server endpoint)
--- Author: @Masterpiece2025 / @MasterAhsanYT
+-- Author: @Black_Toxic000 / @TOXIC
 -- ============================================================================
 
-local g_masterahsanyt_ESPSettingsFile = "MASTERPIECE_UMG_ESP_settings.lua"
+local g_TOXIC_ESPSettingsFile = "TOXIC_UMG_ESP_settings.lua"
 
-local function g_masterahsanyt_ESPSettingsPaths()
+local function g_TOXIC_ESPSettingsPaths()
     local paths = {
-        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
-        "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
-        "//storage/emulated/0/Android/data/com.pubg.krmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
-        "//storage/emulated/0/Android/data/com.rekoo.pubgm/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
-        "//storage/emulated/0/Android/data/com.pubg.imobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
-        "Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
-        "ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile,
-        g_masterahsanyt_ESPSettingsFile
+        "//storage/emulated/0/Android/data/com.tencent.ig/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_TOXIC_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.vng.pubgmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_TOXIC_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.pubg.krmobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_TOXIC_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.rekoo.pubgm/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_TOXIC_ESPSettingsFile,
+        "//storage/emulated/0/Android/data/com.pubg.imobile/files/UE4Game/ShadowTrackerExtra/ShadowTrackerExtra/Saved/SaveGames/"..g_TOXIC_ESPSettingsFile,
+        "Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_TOXIC_ESPSettingsFile,
+        "ShadowTrackerExtra/Saved/SaveGames/"..g_TOXIC_ESPSettingsFile,
+        g_TOXIC_ESPSettingsFile
     }
     local home=nil
     pcall(function() if os and os.getenv then home=os.getenv("HOME") end end)
     if type(home)=="string" and home~="" then
-        table.insert(paths,1,home.."/Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_masterahsanyt_ESPSettingsFile)
+        table.insert(paths,1,home.."/Documents/ShadowTrackerExtra/Saved/SaveGames/"..g_TOXIC_ESPSettingsFile)
     end
     return paths
 end
 
-local function g_masterahsanyt_ESPWriteSettings(path,payload)
+local function g_TOXIC_ESPWriteSettings(path,payload)
     local atomic=os and type(os.rename)=="function"
     local target=atomic and path..".tmp" or path
     local opened,file=pcall(io.open,target,"w")
@@ -4286,7 +4300,7 @@ do
 
         local CreateLocalExpiry = function(cfg)
             local E = {}
-            local expiredText = 'Mod expired. DM @Masterpiece2025 for renewal.'
+            local expiredText = 'Mod expired. DM @Black_Toxic000 for renewal.'
             local tamperText  = "Don't be over smart"
             local blockedMessage, blockedPhase
             local function finite(n) return type(n) == 'number' and n == n and n ~= math.huge and n ~= -math.huge end
@@ -4852,14 +4866,14 @@ do
             panel(10,10,W-20,65,16,gold,4,24,1)
             panel(13,13,W-26,59,14,header,5,32,1)
             if welcome then
-                d.Title=text("Welcome to @Masterpiece2025 Lua mod",24,22,W-48,42,19,white,7,true,true)
+                d.Title=text("Welcome to @Black_Toxic000 Lua mod",24,22,W-48,42,19,white,7,true,true)
                 local pw=math.min(340,W-72);local px=(W-pw)/2
                 panel(px,99,pw,51,12,gold,4,16)
                 panel(px+3,102,pw-6,45,10,{{179,29,52},{231,73,87},{178,26,47}},5,20)
                 d.Detail=text("Kill limit 8-10",px+16,109,pw-32,34,23,white,7,true,true)
                 d.Hint=text("Play smart and avoid report",30,165,W-60,32,17,forest,7,true,true)
             else
-                d.Title=text("Masterpiece2025",22,15,W-44,31,24,white,7,true,true)
+                d.Title=text("Black_Toxic000",22,15,W-44,31,24,white,7,true,true)
                 text("LOGIN",22,45,W-44,21,12,white,7,true,true)
                 line(W/2-118,56,W/2-47,56,1,color(251,244,228),7)
                 line(W/2+47,56,W/2+118,56,1,color(251,244,228),7)
@@ -4961,15 +4975,15 @@ do
             Key="",Seed="",Scope=expectedScope,StorageVersion=1,Status="Enter your key",Diagnostics={HTTP=0,DeviceReads=0}}
         _G.LunarLoginRuntime=L
         L.UIFactory=UI
-        local paths=g_masterahsanyt_ESPSettingsPaths()
-        for i,path in ipairs(paths) do paths[i]=path:gsub("MASTERPIECE_UMG_ESP_settings.lua$","MASTERAHSAN_LOGIN_V7_settings.lua") end
+        local paths=g_TOXIC_ESPSettingsPaths()
+        for i,path in ipairs(paths) do paths[i]=path:gsub("TOXIC_UMG_ESP_settings.lua$","TOXIC_LOGIN_V7_settings.lua") end
         local function loginPath(featurePath)
             if type(featurePath)~="string" then return nil end
             local prefix=featurePath:match("^(.*[/\\])[^/\\]+$")
-            return (prefix or "").."MASTERAHSAN_LOGIN_V7_settings.lua"
+            return (prefix or "").."TOXIC_LOGIN_V7_settings.lua"
         end
         local function identityPath(path)
-            return path:gsub("MASTERAHSAN_LOGIN_V7_settings%.lua$","MASTERAHSAN_DEVICE_V1_settings.lua")
+            return path:gsub("TOXIC_LOGIN_V7_settings%.lua$","TOXIC_DEVICE_V1_settings.lua")
         end
         local function digest(key,seed)
             return MasterLicenseCore.Primitives.md5("LUNAR-DEVICE-1\0"..L.Scope.."\0"..key.."\0"..seed)
@@ -5067,7 +5081,7 @@ do
             if current and current.Checked and current.Seed==seed and current.Key==key then return true end
             if state=="unreadable" or state=="other_scope" then return false end
             if current and current.Seed~=seed and (identity or not L.HasIdentityRecord) then return false end
-            local ok=g_masterahsanyt_ESPWriteSettings(path,data)
+            local ok=g_TOXIC_ESPWriteSettings(path,data)
             if not ok then return false end
             local result=readRecord(path,identity)
             return result~=nil and result.Checked and result.Seed==seed and result.Key==key
@@ -5576,41 +5590,73 @@ do
         end
         if not (currentWeapon and slua.isValid(currentWeapon)) then return end
 
-        local shootWeapon = nil
+        local targets = {}
+        local function addTarget(obj)
+            if obj and slua.isValid(obj) then
+                for _, existing in ipairs(targets) do
+                    if existing == obj then return end
+                end
+                table.insert(targets, obj)
+            end
+        end
         pcall(function()
-            shootWeapon = currentWeapon.ShootWeaponEntity_GEN_VARIABLE or currentWeapon.ShootWeaponEntity
+            addTarget(currentWeapon.ShootWeaponEntity_GEN_VARIABLE)
+            addTarget(currentWeapon.ShootWeaponEntity)
+            addTarget(currentWeapon.ShootWeaponComponent)
+            addTarget(currentWeapon.ShootWeapon)
+            addTarget(currentWeapon)
+            local swe = currentWeapon.ShootWeaponEntity or currentWeapon.ShootWeaponEntity_GEN_VARIABLE
+            if swe and slua.isValid(swe) then
+                addTarget(swe.RecoilInfo)
+                addTarget(swe.GunRecoilInfo)
+            end
         end)
-        if not (shootWeapon and slua.isValid(shootWeapon)) then return end
+        if #targets == 0 then return end
 
-        if _nr.shootComp ~= shootWeapon then
-            _nr.shootComp = shootWeapon
-            _nr.orig = {}
+        _nr.targets = _nr.targets or {}
+        local function saveT(tKey, k, v)
+            _nr.orig[tKey] = _nr.orig[tKey] or {}
+            if _nr.orig[tKey][k] == nil and v ~= nil then
+                _nr.orig[tKey][k] = tonumber(v)
+            end
         end
 
-        local function save(k, v)
-            if _nr.orig[k] == nil then _nr.orig[k] = tonumber(v) end
+        local props = {
+            "AccessoriesHRecoilFactor", "AccessoriesVRecoilFactor",
+            "RecoilKickADS", "RecoilKick", "RecoilH", "RecoilV",
+            "VerticalRecoil", "HorizontalRecoil", "RecoilModifier",
+            "RecoilYawScale", "RecoilPitchScale", "CameraShakeScale"
+        }
+        for _, obj in ipairs(targets) do
+            local tKey = tostring(obj)
+            _nr.targets[tKey] = obj
+            for _, pName in ipairs(props) do
+                pcall(function()
+                    local cur = obj[pName]
+                    if cur ~= nil then
+                        saveT(tKey, pName, cur)
+                        obj[pName] = 0.0
+                    end
+                end)
+            end
         end
-
-        pcall(function()
-            save("AccessoriesHRecoilFactor", shootWeapon.AccessoriesHRecoilFactor)
-            save("AccessoriesVRecoilFactor", shootWeapon.AccessoriesVRecoilFactor)
-
-            shootWeapon.AccessoriesHRecoilFactor = 0.00
-            shootWeapon.AccessoriesVRecoilFactor = 0.00
-        end)
 
         _nr.applied = true
     end
 
     local function Restore()
-        local sw = _nr.shootComp
-        if sw and slua.isValid(sw) then
-            pcall(function()
-                if _nr.orig.AccessoriesHRecoilFactor ~= nil then sw.AccessoriesHRecoilFactor = _nr.orig.AccessoriesHRecoilFactor end
-                if _nr.orig.AccessoriesVRecoilFactor ~= nil then sw.AccessoriesVRecoilFactor = _nr.orig.AccessoriesVRecoilFactor end
-            end)
+        if _nr.targets and _nr.orig then
+            for tKey, props in pairs(_nr.orig) do
+                local obj = _nr.targets[tKey]
+                if obj and slua.isValid(obj) then
+                    for pName, val in pairs(props) do
+                        pcall(function() obj[pName] = val end)
+                    end
+                end
+            end
         end
         _nr.shootComp = nil
+        _nr.targets = {}
         _nr.orig = {}
         _nr.applied = false
     end
