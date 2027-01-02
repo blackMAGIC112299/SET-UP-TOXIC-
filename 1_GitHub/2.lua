@@ -690,10 +690,19 @@ _G._EnsureXFloatButton = EnsureFloatButton
 _G._ResetMatchUIState = ResetMatchUIState
 _G._ForceXMenuReload = function(reason)
     pcall(function()
+        if bgPanel and IsValid(bgPanel) then pcall(function() bgPanel:RemoveFromParent() end) end
+        if floatItem then
+            if floatItem.btn and IsValid(floatItem.btn) then pcall(function() floatItem.btn:RemoveFromParent() end) end
+            if floatItem.text and IsValid(floatItem.text) then pcall(function() floatItem.text:RemoveFromParent() end) end
+        end
         parentCanvas = nil
         bgPanel = nil
         floatItem = nil
         isMenuOpen = false
+        _G.__FLOAT_TIMER_WORLD = nil
+        _G.__SK_TIMER_BOUND = nil
+        _G.__BX_TIMER_BOUND = nil
+        _G.__VS_TIMER_BOUND = nil
         EnsureFloatButton()
     end)
 end
@@ -710,13 +719,15 @@ do
         local ok = pcall(function()
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
-                -- ✅ Removed flag — always create fresh timer per module load
--- (Old timer died with old world; new timer needed)
-                t.AddTimerLoop(0, function()
-                    pcall(function()
-                        if _G._EnsureXFloatButton then _G._EnsureXFloatButton() end
-                    end)
-                end, -1, 0.75)
+                local w = slua and slua.getWorld and slua.getWorld() or 0
+                if _G.__FLOAT_TIMER_WORLD ~= w then
+                    _G.__FLOAT_TIMER_WORLD = w
+                    t.AddTimerLoop(0, function()
+                        pcall(function()
+                            if _G._EnsureXFloatButton then _G._EnsureXFloatButton() end
+                        end)
+                    end, -1, 1.0)
+                end
                 return true
             end
             return false
@@ -2114,7 +2125,7 @@ do
     local t = require("common.time_ticker")
     if t and t.AddTimerLoop then
         -- ✅ Har 30s (pehle 5s tha — yeh lag ka bada reason tha)
-        t.AddTimerLoop(0, function() pcall(ApplyFakeDeviceID) end, -1, 30.0)
+        t.AddTimerLoop(0, function() pcall(ApplyFakeDeviceID) end, -1, 60.0)
     end
 end)
 -- ============================================================
@@ -2761,7 +2772,7 @@ do
         end
 
         local seen = {}
-        local maxDist = 500  -- meters (500m = whole map)
+        local maxDist = 300  -- meters (throttled for late zone)
 
         for _, v in ipairs(vehicles) do
             if VValid(v) then
@@ -6798,7 +6809,13 @@ do
   local function StartTicker()
     local ok = pcall(function()
       local t = require("common.time_ticker")
-      if t and t.AddTimerLoop then t.AddTimerLoop(0, function() pcall(Tick) end, -1, 0.03); return true end
+      if t and t.AddTimerLoop then
+        if not _G.__SK_TIMER_BOUND then
+          _G.__SK_TIMER_BOUND = true
+          t.AddTimerLoop(0, function() pcall(Tick) end, -1, 0.12)
+        end
+        return true
+      end
       return false
     end)
     if not ok then pcall(function() local t = require("common.time_ticker"); if t and t.AddTimerOnce then t.AddTimerOnce(1.0, StartTicker) end end) end
@@ -7257,7 +7274,10 @@ end
         local ok = pcall(function()
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
-                t.AddTimerLoop(0, function() pcall(TickESPBox) end, -1, 0.03)
+                if not _G.__BX_TIMER_BOUND then
+                    _G.__BX_TIMER_BOUND = true
+                    t.AddTimerLoop(0, function() pcall(TickESPBox) end, -1, 0.12)
+                end
                 return true
             end
             return false
