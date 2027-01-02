@@ -231,19 +231,19 @@ do
     local isMenuOpen = false
 
     local function GetCanvas()
-        if parentCanvas and Game:IsValid(parentCanvas) then return parentCanvas end
+        if parentCanvas and IsValid(parentCanvas) then return parentCanvas end
         parentCanvas = nil
         pcall(function()
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
-            if not MainUI or not Game:IsValid(MainUI) then return end
+            if not MainUI or not IsValid(MainUI) then return end
             local cands = {
     "CanvasPanel_0","CanvasPanel_42","CanvasPanel_1","CanvasPanel_2",
     "CanvasPanel_3","CanvasPanel","MainCanvas","RootCanvas"
 }
 for _, n in ipairs(cands) do
     local p = MainUI[n]
-    if p and Game:IsValid(p) then parentCanvas = p return end
+    if p and IsValid(p) then parentCanvas = p return end
 end
         end)
         return parentCanvas
@@ -557,7 +557,7 @@ end
         pcall(function()
             local canvas = GetCanvas()
             if not canvas then return end
-            floatItem = {}
+            floatItem = { _canvas = canvas }
             local fX, fY, fW, fH = 30, 20, 40, 40
             pcall(function()
                 floatItem.text = CGame:NewObjectFromPath("/Script/UMG.TextBlock", canvas)
@@ -672,6 +672,9 @@ local function EnsureFloatButton()
             end
         end
 
+        if floatItem and floatItem._canvas ~= canvas then
+            needRecreate = true
+        end
         if needRecreate then
             floatItem = nil
             CreateFloat()
@@ -2553,10 +2556,10 @@ do
         pcall(function()
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
-            if MainUI and Game:IsValid(MainUI) then
-                if MainUI.CanvasPanel_0 and Game:IsValid(MainUI.CanvasPanel_0) then
+            if MainUI and VValid(MainUI) then
+                if MainUI.CanvasPanel_0 and VValid(MainUI.CanvasPanel_0) then
                     C = MainUI.CanvasPanel_0
-                elseif MainUI.CanvasPanel_42 and Game:IsValid(MainUI.CanvasPanel_42) then
+                elseif MainUI.CanvasPanel_42 and VValid(MainUI.CanvasPanel_42) then
                     C = MainUI.CanvasPanel_42
                 end
             end
@@ -2591,7 +2594,13 @@ do
             local r = pc:ProjectWorldLocationToScreen(world, out, true)
             if r == true or r == 1 then ok = true end
         end)
-        if ok then return out, out end
+        if not ok then
+            pcall(function()
+                local r = pc:ProjectWorldLocationToScreen(world, out, false)
+                if r == true or r == 1 then ok = true end
+            end)
+        end
+        if ok and (out.X ~= 0 or out.Y ~= 0) then return out, out end
         return nil, nil
     end
 
@@ -2648,18 +2657,26 @@ do
         end)
         if #res > 0 then return res end
 
-        -- Method 2: GameplayStatics fallback
+        -- Method 2: GameplayStatics fallback (multiple vehicle classes)
         if VehicleESP._actorArray then
             pcall(function()
                 local w = slua.getWorld()
                 local UGS = import("GameplayStatics")
-                local VB = import("STExtraVehicleBase") or import("ASTExtraVehicleBase")
-                if w and UGS and VB then
-                    local arr = UGS.GetAllActorsOfClass(w, VB, VehicleESP._actorArray)
-                    if arr and arr.Num then
-                        for i = 0, arr:Num()-1 do
-                            local v = arr:Get(i)
-                            if VValid(v) then res[#res+1] = v end
+                local classes = {
+                    import("STExtraVehicleBase"),
+                    import("ASTExtraVehicleBase"),
+                    import("Vehicle"),
+                }
+                if w and UGS then
+                    for _, VB in ipairs(classes) do
+                        if VB then
+                            local arr = UGS.GetAllActorsOfClass(w, VB, VehicleESP._actorArray)
+                            if arr and arr.Num then
+                                for i = 0, arr:Num()-1 do
+                                    local v = arr:Get(i)
+                                    if VValid(v) then res[#res+1] = v end
+                                end
+                            end
                         end
                     end
                 end
