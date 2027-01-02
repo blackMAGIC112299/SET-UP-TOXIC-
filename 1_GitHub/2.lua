@@ -231,22 +231,35 @@ do
     local isMenuOpen = false
 
     local function GetCanvas()
-        if parentCanvas and IsValid(parentCanvas) then return parentCanvas end
-        parentCanvas = nil
+        local fresh = nil
         pcall(function()
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
             if not MainUI or not IsValid(MainUI) then return end
             local cands = {
-    "CanvasPanel_0","CanvasPanel_42","CanvasPanel_1","CanvasPanel_2",
+    "CanvasPanel_42","CanvasPanel_0","CanvasPanel_1","CanvasPanel_2",
     "CanvasPanel_3","CanvasPanel","MainCanvas","RootCanvas"
 }
 for _, n in ipairs(cands) do
     local p = MainUI[n]
-    if p and IsValid(p) then parentCanvas = p return end
+    if p and IsValid(p) then fresh = p break end
+end
+if not fresh and MainUI.GetRootWidget then
+    local rw = MainUI:GetRootWidget()
+    if rw and IsValid(rw) then fresh = rw end
 end
         end)
-        return parentCanvas
+        if fresh then
+            if parentCanvas and parentCanvas ~= fresh then
+                floatItem = nil
+                bgPanel = nil
+            end
+            parentCanvas = fresh
+            return parentCanvas
+        end
+        if parentCanvas and IsValid(parentCanvas) then return parentCanvas end
+        parentCanvas = nil
+        return nil
     end
 
     local function MakeBtn(parent, x, y, w, h, z, onClick)
@@ -352,24 +365,6 @@ end
 end
 
 local function MakeSidebarBtn(parent, label, y, tabIndex)
-        DrawGlowFrame(parent, valX, btnY, valW, btnH, C.accent, 251)
-        Text(parent, fmtVal(getVal()), valX + valW/2, btnY + btnH/2, 16, C.accent, 252, 0.5, 0.5)
-
-        Layer(parent, nextX, btnY, btnW, btnH, C.bg_sidebar, 250)
-        DrawGlowFrame(parent, nextX, btnY, btnW, btnH, C.accent, 251)
-        Text(parent, "NEXT", nextX + btnW/2, btnY + btnH/2, 11, C.text_white, 252, 0.5, 0.5)
-        MakeBtn(parent, nextX, btnY, btnW, btnH, 900, function()
-            local cur = getVal()
-            local idx = 1
-            for i, v in ipairs(valArray) do if math.abs(v - cur) < 0.01 then idx = i break end end
-            idx = idx + 1
-            if idx > #valArray then idx = 1 end
-            setVal(valArray[idx])
-            BuildMenu()
-        end)
-    end
-
-    local function MakeSidebarBtn(parent, label, y, tabIndex)
         local isActive = (activeTab == tabIndex)
         Layer(parent, 0, y, TAB_W, 45, isActive and C.accent or C.bg_sidebar, 200)
         if isActive then DrawGlowFrame(parent, 0, y, TAB_W, 45, C.accent, 201)
@@ -552,7 +547,11 @@ end
     end
 
     local function CreateFloat()
-        if floatItem and floatItem.btn and IsValid(floatItem.btn) then return end
+        if floatItem and floatItem.btn and IsValid(floatItem.btn) and floatItem._canvas == GetCanvas() then return end
+        if floatItem then
+            pcall(function() if floatItem.btn and IsValid(floatItem.btn) then floatItem.btn:RemoveFromParent() end end)
+            pcall(function() if floatItem.text and IsValid(floatItem.text) then floatItem.text:RemoveFromParent() end end)
+        end
         floatItem = nil
         pcall(function()
             local canvas = GetCanvas()
@@ -689,6 +688,12 @@ end
 _G._EnsureXFloatButton = EnsureFloatButton
 _G._ResetMatchUIState = ResetMatchUIState
 _G._ForceXMenuReload = function(reason)
+    local now = os.clock and os.clock() or 0
+    if _G.__LAST_X_FORCE_RELOAD and (now - _G.__LAST_X_FORCE_RELOAD) < 0.4 then
+        pcall(EnsureFloatButton)
+        return
+    end
+    _G.__LAST_X_FORCE_RELOAD = now
     pcall(function()
         if bgPanel and IsValid(bgPanel) then pcall(function() bgPanel:RemoveFromParent() end) end
         if floatItem then
@@ -704,6 +709,13 @@ _G._ForceXMenuReload = function(reason)
         _G.__BX_TIMER_BOUND = nil
         _G.__VS_TIMER_BOUND = nil
         EnsureFloatButton()
+        pcall(function()
+            local t = require("common.time_ticker")
+            if t and t.AddTimerOnce then
+                t.AddTimerOnce(0.6, function() pcall(EnsureFloatButton) end)
+                t.AddTimerOnce(1.8, function() pcall(EnsureFloatButton) end)
+            end
+        end)
     end)
 end
 
@@ -2760,6 +2772,10 @@ do
 
         local C = GetCanvasV()
         if not VValid(C) then return end
+        if VehicleESP._lastCanvas and VehicleESP._lastCanvas ~= C then
+            VehicleESP.ResetCache()
+        end
+        VehicleESP._lastCanvas = C
 
         local LP = GetLocalCharV()
         local pc = GetControllerV()
@@ -6648,15 +6664,22 @@ do
   local function BoneWorld(c, primary)
     if not Valid(c) or not primary then return nil end
     local m = GetMesh(c); if not Valid(m) then return nil end
+    local rootLoc = nil; pcall(function() rootLoc = c:K2_GetActorLocation() end)
+    local function NearBody(loc)
+      if not loc or IsZeroVec(loc) then return false end
+      if not rootLoc or IsZeroVec(rootLoc) then return true end
+      local dx = loc.X - rootLoc.X; local dy = loc.Y - rootLoc.Y; local dz = loc.Z - rootLoc.Z
+      return (dx*dx + dy*dy + dz*dz) <= (280.0 * 280.0)
+    end
     local cached = c._skBone and c._skBone[primary]
     if cached then
       local loc; pcall(function() loc = m:GetSocketLocation(cached) or m:GetBoneLocation(cached, 0) end)
-      if loc and not IsZeroVec(loc) then return loc end
+      if NearBody(loc) then return loc end
     end
     local names = SK.Fallbacks[primary] or {primary}
     for _, n in ipairs(names) do
       local loc; pcall(function() loc = m:GetSocketLocation(n) or m:GetBoneLocation(n, 0) end)
-      if loc and not IsZeroVec(loc) then
+      if NearBody(loc) then
         if not c._skBone then c._skBone = {} end
         c._skBone[primary] = n
         return loc
@@ -6741,7 +6764,8 @@ do
         if L and IV(L.W) then
           if L.cachedColor ~= col then SetLineColor(L, col); L.cachedColor = col end
           local dx, dy = cx - lx, cy - ly; local len = math.sqrt(dx*dx + dy*dy)
-          if len > 0.5 and len < 3000 then
+          local maxSeg = math.max(90, math.min(480, (SK.LastBoxH or 220) * 1.35))
+          if len > 0.5 and len <= maxSeg then
             local ang = math.deg((math.atan2 and math.atan2(dy,dx)) or math.atan(dy,dx))
             L.pos.X = lx; L.pos.Y = ly - thick/2; L.size.X = len; L.size.Y = thick
             L.S:SetPosition(L.pos); L.S:SetSize(L.size)
@@ -6791,6 +6815,11 @@ do
             local k = tostring(e); seen[k] = true
             if not SK.Widgets[k] then SK.Widgets[k] = {} end
             local ent = SK.Widgets[k]; local vis = IsEnemyVisible(pc, e); local col = vis and C_VIS or C_HID
+            local hW = BoneWorld(e, "head"); local fW = BoneWorld(e, "foot_l") or BoneWorld(e, "foot_r")
+            if hW and fW then
+              local okH, _, hy = ToCanvas(pc, hW); local okF, _, fy = ToCanvas(pc, fW)
+              if okH and okF and fy > hy then SK.LastBoxH = math.max(40, math.min(500, fy - hy)) end
+            end
             local idx = 0; local scratch = {}
             for _, chain in ipairs(SK.Chains) do idx = DrawChain(pc, e, chain, ent, idx, col, SK.Thickness, scratch) end
             for i = idx + 1, #ent do if ent[i] and IV(ent[i].W) then pcall(function() ent[i].W:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end) end end
@@ -7685,8 +7714,12 @@ end
 function BRPlayerCharacterBase:ReceiveEndPlay(EndPlayReason)
   BRPlayerCharacterBase.__super.ReceiveEndPlay(self, EndPlayReason)
   if Client then GameplayData.RemoveCharacter(self.Object) end
-  if self.Role == ENetRole.ROLE_AutonomousProxy and _G._ResetMatchUIState then
-    pcall(_G._ResetMatchUIState, "ReceiveEndPlay")
+  if self.Role == ENetRole.ROLE_AutonomousProxy then
+    _G.__LAST_PC_TIMER = nil
+    _G.__FLOAT_TIMER_WORLD = nil
+    if _G._ResetMatchUIState then
+      pcall(_G._ResetMatchUIState, "ReceiveEndPlay")
+    end
   end
 end
 
