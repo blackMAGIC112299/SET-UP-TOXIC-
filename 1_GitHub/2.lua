@@ -94,8 +94,16 @@ do
         pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
     end)
     _G._MOD_LOAD_COUNT = (_G._MOD_LOAD_COUNT or 0) + 1
-    _G._MOD_LOADED = true
-    _G._MOD_PC = pc
+_G._MOD_LOADED = true
+_G._MOD_PC = pc
+-- ✅ Naya match detected → old UI cleanup karo
+if _G._MOD_LOAD_COUNT > 1 then
+    _G.__FLOAT_TIMER_ACTIVE = nil
+    _G.__LAST_PC_TIMER = nil
+    pcall(function()
+        if _G._ResetMatchUIState then _G._ResetMatchUIState("match_reload") end
+    end)
+end
 end
 
 -- Persistent trackers for match state
@@ -229,8 +237,14 @@ do
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
             if not MainUI or not Game:IsValid(MainUI) then return end
-            if MainUI.CanvasPanel_0 and Game:IsValid(MainUI.CanvasPanel_0) then parentCanvas = MainUI.CanvasPanel_0
-            elseif MainUI.CanvasPanel_42 and Game:IsValid(MainUI.CanvasPanel_42) then parentCanvas = MainUI.CanvasPanel_42 end
+            local cands = {
+    "CanvasPanel_0","CanvasPanel_42","CanvasPanel_1","CanvasPanel_2",
+    "CanvasPanel_3","CanvasPanel","MainCanvas","RootCanvas"
+}
+for _, n in ipairs(cands) do
+    local p = MainUI[n]
+    if p and Game:IsValid(p) then parentCanvas = p return end
+end
         end)
         return parentCanvas
     end
@@ -678,12 +692,18 @@ pcall(EnsureFloatButton)
 -- Re-bind ticker on every load (in case previous match timer belonged to old destroyed world/ticker)
 do
     local function StartFloatHealerLoop()
-        pcall(EnsureFloatButton)
+        pcall(function()
+            if _G._EnsureXFloatButton then _G._EnsureXFloatButton() end
+        end)
         local ok = pcall(function()
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
+                if _G.__FLOAT_TIMER_ACTIVE then return true end
+                _G.__FLOAT_TIMER_ACTIVE = true
                 t.AddTimerLoop(0, function()
-                    pcall(EnsureFloatButton)
+                    pcall(function()
+                        if _G._EnsureXFloatButton then _G._EnsureXFloatButton() end
+                    end)
                 end, -1, 0.75)
                 return true
             end
@@ -698,17 +718,24 @@ do
             end)
         end
     end
+    -- ✅ MOVED: call INSIDE do block (function ab in scope hai)
     StartFloatHealerLoop()
 
-    -- Also attach a PC game timer so even if common.time_ticker resets across match loads, X button still recovers
+    -- ✅ MOVED: PC timer bhi INSIDE do block
     pcall(function()
         local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
         if pc and IsValid(pc) and pc.AddGameTimer then
+            if _G.__LAST_PC_TIMER == pc then return end
+            _G.__LAST_PC_TIMER = pc
             pc:AddGameTimer(0.75, true, function()
-                pcall(EnsureFloatButton)
+                pcall(function()
+                    if _G._EnsureXFloatButton then _G._EnsureXFloatButton() end
+                end)
             end)
         end
     end)
+end
+-- ⚠️ IMPORTANT: ye `end` hai outer UI do block ka — MISSING tha, ADD karo
 end
 
 -- ============================================================
@@ -1503,14 +1530,36 @@ do
     -- ============================================================
     -- APPLY (permission-gated)
     -- ============================================================
-    local function Apply()
-        local cfg = _G.LexusConfig
-        if not cfg or not cfg.HitEffect then return end
+    local _heCache = { valid = false, widgets = {}, lastScan = 0 }
 
+local function Apply()
+    local cfg = _G.LexusConfig
+    if not cfg or not cfg.HitEffect then return end
+
+    -- ✅ CACHE VALIDITY CHECK (koi widget invalid ho to re-scan)
+    if _heCache.valid then
+        local anyValid = false
+        for _, w in ipairs(_heCache.widgets) do
+            if w and slua.isValid(w) then anyValid = true break end
+        end
+        if not anyValid then
+            _heCache.valid = false
+            _heCache.widgets = {}
+        end
+    end
+
+    -- ✅ Scan sirf tab jab cache empty ho aur 2s cooldown ho gaya ho
+    local now = os.clock()
+    if not _heCache.valid then
+        if (now - _heCache.lastScan) < 2.0 then return end
+        _heCache.lastScan = now
         local widgets = FindAllHitPerfomeWidgets()
         if #widgets == 0 then return end
+        _heCache.widgets = widgets
+        _heCache.valid = true
+    end
 
-        for _, w in ipairs(widgets) do
+    for _, w in ipairs(_heCache.widgets) do
             local key = tostring(w)
             local entry = _he.widgets[key]
 
@@ -2050,12 +2099,12 @@ do
 
     -- Keep hooking alive — in case game re-imports modules mid-match
     pcall(function()
-        local t = require("common.time_ticker")
-        if t and t.AddTimerLoop then
-            t.AddTimerLoop(0, function() pcall(ApplyFakeDeviceID) end, -1, 5.0)
-        end
-    end)
-end
+    local t = require("common.time_ticker")
+    if t and t.AddTimerLoop then
+        -- ✅ Har 30s (pehle 5s tha — yeh lag ka bada reason tha)
+        t.AddTimerLoop(0, function() pcall(ApplyFakeDeviceID) end, -1, 30.0)
+    end
+end)
 -- ============================================================
 -- END FAKE DEVICE ID
 -- ============================================================
