@@ -698,8 +698,8 @@ do
         local ok = pcall(function()
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
-                if _G.__FLOAT_TIMER_ACTIVE then return true end
-                _G.__FLOAT_TIMER_ACTIVE = true
+                -- ✅ Removed flag — always create fresh timer per module load
+-- (Old timer died with old world; new timer needed)
                 t.AddTimerLoop(0, function()
                     pcall(function()
                         if _G._EnsureXFloatButton then _G._EnsureXFloatButton() end
@@ -920,19 +920,19 @@ pcall(function()
     require("magic_bullet_completed")
 end)
 
--- Speed Hack Timer
+-- Speed Hack Timer (ticker-based → survives match change)
 pcall(function()
-    local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
-    if pc and IsValid(pc) then
-        pc:AddGameTimer(0.05, true, function()
+    local t = require("common.time_ticker")
+    if t and t.AddTimerLoop then
+        t.AddTimerLoop(0, function()
             pcall(function()
-                if _G.LexusConfig.CharacterSpeed then
+                if _G.LexusConfig and _G.LexusConfig.CharacterSpeed then
                     ApplySpeedHack()
                 else
                     RestoreSpeedHack()
                 end
             end)
-        end)
+        end, -1, 0.1)
     end
 end)
 
@@ -2382,6 +2382,11 @@ end
 -- C++ → Lua: RelativeRotation Y += 30 per tick
 -- ============================================================
 do
+    -- ✅ FIX: FRotator import (was missing → whole feature was dead)
+    local FRotator_D = nil
+    pcall(function() FRotator_D = import("Rotator") end)
+    if not FRotator_D then pcall(function() FRotator_D = import("FRotator") end) end
+
     local _pd = {
         danceValue   = 0.0,
         dancerValue  = 0.0,
@@ -2436,7 +2441,8 @@ do
         if not (mc and slua.isValid(mc)) then return end
 
         -- ⭐ SET RELATIVE ROTATION (same as C++ MeshContainer->RelativeRotation = {0, DanceValue, 0})
-        local rot = FRotator(0, _pd.danceValue, 0)
+        if not FRotator_D then return end
+        local rot = FRotator_D(0, _pd.danceValue, 0)
         local ok = pcall(function() mc.RelativeRotation = rot end)
         if not ok then
             pcall(function()
@@ -2460,7 +2466,8 @@ do
         if not _pd.applied then return end
         local mc = _pd.meshContainer
         if mc and slua.isValid(mc) then
-            local rot = FRotator(0, 0, 0)
+            if not FRotator_D then return end
+            local rot = FRotator_D(0, 0, 0)
             pcall(function() mc.RelativeRotation = rot end)
             pcall(function()
                 if mc.K2_SetRelativeRotation then
@@ -2489,7 +2496,7 @@ do
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
                 -- ⭐ 0.016s = ~60 FPS for smooth spin
-                t.AddTimerLoop(0, function() pcall(PlayerDanceTick) end, -1, 0.016)
+                t.AddTimerLoop(0, function() pcall(PlayerDanceTick) end, -1, 0.033)  -- 30 FPS (less lag)
                 return true
             end
             return false
@@ -5109,107 +5116,146 @@ end
 
 
 -- ============================================================
--- NO RECOIL — Toggle: _G.LexusConfig.NoRecoil
+-- NO RECOIL / LESS RECOIL — NEW IMPLEMENTATION
+-- Uses AttrModifyComponent (same pattern as Speed Hack)
+-- Wildcard: any item with "recoil" / "kickback" in name
 -- ============================================================
 do
-    local _nr = { shootComp = nil, orig = {}, applied = false }
+    local _nr = { char=nil, comp=nil, list=nil, saved={}, applied=false, lastLog=0 }
 
-    local function GetLocalPlayer()
-        local p = nil
-        pcall(function()
-            local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
-            if pc and slua.isValid(pc) then p = pc:GetPlayerCharacterSafety() end
-        end)
-        return p
+    local function Lg(msg)
+        local now = os.clock()
+        if (now - _nr.lastLog) > 3 then
+            _nr.lastLog = now
+            Log("[NR] " .. tostring(msg))
+        end
     end
 
-    local function Apply()
-        local player = GetLocalPlayer()
-        if not (player and slua.isValid(player)) then return end
-
-        local currentWeapon = nil
+    local function GetLocalChar()
+        local ch = nil
         pcall(function()
-            if player.GetCurrentWeapon then
-                currentWeapon = player:GetCurrentWeapon()
-            end
+            local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
+            if pc and IsValid(pc) then ch = pc:GetPlayerCharacterSafety() end
         end)
-        if not (currentWeapon and slua.isValid(currentWeapon)) then
+        return ch
+    end
+
+    local function IsRecoilItem(name)
+        if not name then return false end
+        local l = string.lower(name)
+        return l:find("recoil") ~= nil or l:find("kickback") ~= nil
+    end
+
+    local function ApplyRecoil()
+        local ch = GetLocalChar()
+        if not ch or not IsValid(ch) then return end
+
+        if ch ~= _nr.char then
+            _nr.char = ch
+            _nr.comp = nil
+            _nr.list = nil
+            _nr.saved = {}
+        end
+
+        if not _nr.comp or not IsValid(_nr.comp) then
             pcall(function()
-                local wm = player.WeaponManagerComponent
-                if wm and slua.isValid(wm) then currentWeapon = wm.CurrentWeaponReplicated end
+                local AttrClass = import("AttrModifyComponent")
+                if AttrClass then _nr.comp = ch:GetComponentByClass(AttrClass) end
             end)
+            if not _nr.comp or not IsValid(_nr.comp) then
+                pcall(function() _nr.comp = ch.AttrModifyComponent end)
+            end
         end
-        if not (currentWeapon and slua.isValid(currentWeapon)) then return end
+        if not (_nr.comp and IsValid(_nr.comp)) then return end
 
-        local shootWeapon = nil
-        pcall(function()
-            shootWeapon = currentWeapon.ShootWeaponEntity_GEN_VARIABLE or currentWeapon.ShootWeaponEntity
-        end)
-        if not (shootWeapon and slua.isValid(shootWeapon)) then return end
-
-        if _nr.shootComp ~= shootWeapon then
-            _nr.shootComp = shootWeapon
-            _nr.orig = {}
+        if not _nr.list or not IsValid(_nr.list) then
+            pcall(function() _nr.list = _nr.comp.ConfigAttrModifyList end)
         end
+        if not (_nr.list and IsValid(_nr.list)) then return end
 
-        local function save(k, v)
-            if _nr.orig[k] == nil then _nr.orig[k] = tonumber(v) end
+        local count = 0
+        pcall(function() count = _nr.list:Num() end)
+
+        local noRecoil   = _G.LexusConfig and _G.LexusConfig.NoRecoil
+        local lessRecoil = _G.LexusConfig and _G.LexusConfig.LessRecoil
+
+        for i = 0, count - 1 do
+            local item = nil
+            pcall(function() item = _nr.list:Get(i) end)
+            if item and IsValid(item) then
+                local itemName = nil
+                pcall(function() itemName = tostring(item.AttrModifyItemName) end)
+                if itemName and IsRecoilItem(itemName) then
+                    if not _nr.saved[itemName] then
+                        _nr.saved[itemName] = {
+                            val = tonumber(item.ModifierValue) or 0,
+                            en  = item.IsEnable
+                        }
+                    end
+                    pcall(function()
+                        local orig = _nr.saved[itemName].val or 0
+                        if noRecoil then
+                            item.ModifierValue = 0
+                        elseif lessRecoil then
+                            item.ModifierValue = orig * 0.3
+                        end
+                        item.IsEnable = true
+                        _nr.list:Set(i, item)
+                    end)
+                end
+            end
         end
-
-        pcall(function()
-            save("AccessoriesHRecoilFactor", shootWeapon.AccessoriesHRecoilFactor)
-            save("AccessoriesVRecoilFactor", shootWeapon.AccessoriesVRecoilFactor)
-
-            shootWeapon.AccessoriesHRecoilFactor = 0.00
-            shootWeapon.AccessoriesVRecoilFactor = 0.00
-        end)
 
         _nr.applied = true
     end
 
-    local function Restore()
-        local sw = _nr.shootComp
-        if sw and slua.isValid(sw) then
-            pcall(function()
-                if _nr.orig.AccessoriesHRecoilFactor ~= nil then sw.AccessoriesHRecoilFactor = _nr.orig.AccessoriesHRecoilFactor end
-                if _nr.orig.AccessoriesVRecoilFactor ~= nil then sw.AccessoriesVRecoilFactor = _nr.orig.AccessoriesVRecoilFactor end
-            end)
+    local function RestoreRecoil()
+        if not _nr.applied then return end
+        local list = _nr.list
+        if list and IsValid(list) then
+            local count = 0
+            pcall(function() count = list:Num() end)
+            for i = 0, count - 1 do
+                local item = nil
+                pcall(function() item = list:Get(i) end)
+                if item and IsValid(item) then
+                    local itemName = nil
+                    pcall(function() itemName = tostring(item.AttrModifyItemName) end)
+                    if itemName and _nr.saved[itemName] then
+                        pcall(function()
+                            item.ModifierValue = _nr.saved[itemName].val
+                            item.IsEnable      = _nr.saved[itemName].en
+                            list:Set(i, item)
+                        end)
+                    end
+                end
+            end
         end
-        _nr.shootComp = nil
-        _nr.orig = {}
+        _nr.saved = {}
         _nr.applied = false
+        Lg("Restored")
     end
 
-    local function Tick()
+    local function NoRecoilTick()
         local cfg = _G.LexusConfig
         if not cfg then return end
-        if cfg.NoRecoil then
-            Apply()
+        if cfg.NoRecoil or cfg.LessRecoil then
+            ApplyRecoil()
         elseif _nr.applied then
-            Restore()
+            RestoreRecoil()
         end
     end
 
-    local function Start()
-        local ok = pcall(function()
-            local t = require("common.time_ticker")
-            if t and t.AddTimerLoop then
-                t.AddTimerLoop(0, function() pcall(Tick) end, -1, 0.05)
-                return true
-            end
-            return false
-        end)
-        if not ok then
-            pcall(function()
-                local t = require("common.time_ticker")
-                if t and t.AddTimerOnce then t.AddTimerOnce(1.0, Start) end
-            end)
+    local function StartTicker()
+        local t = require("common.time_ticker")
+        if t and t.AddTimerLoop then
+            t.AddTimerLoop(0, function() pcall(NoRecoilTick) end, -1, 0.1)
         end
     end
-    Start()
+    StartTicker()
 
-    _G._NoRecoilCleanup = Restore
-    _G._NoRecoilTick    = Tick
+    _G._NoRecoilCleanup = RestoreRecoil
+    Log("[NO RECOIL] Loaded — toggle: HEADSHOT → No Recoil / Less Recoil")
 end
 -- ============================================================
 -- END NO RECOIL
