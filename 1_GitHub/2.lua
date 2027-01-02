@@ -223,14 +223,14 @@ do
     local isMenuOpen = false
 
     local function GetCanvas()
-        if parentCanvas and IsValid(parentCanvas) then return parentCanvas end
+        if parentCanvas and Game:IsValid(parentCanvas) then return parentCanvas end
         parentCanvas = nil
         pcall(function()
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
-            if not MainUI or not IsValid(MainUI) then return end
-            if MainUI.CanvasPanel_0 and IsValid(MainUI.CanvasPanel_0) then parentCanvas = MainUI.CanvasPanel_0
-            elseif MainUI.CanvasPanel_42 and IsValid(MainUI.CanvasPanel_42) then parentCanvas = MainUI.CanvasPanel_42 end
+            if not MainUI or not Game:IsValid(MainUI) then return end
+            if MainUI.CanvasPanel_0 and Game:IsValid(MainUI.CanvasPanel_0) then parentCanvas = MainUI.CanvasPanel_0
+            elseif MainUI.CanvasPanel_42 and Game:IsValid(MainUI.CanvasPanel_42) then parentCanvas = MainUI.CanvasPanel_42 end
         end)
         return parentCanvas
     end
@@ -658,9 +658,6 @@ local function EnsureFloatButton()
             end
         end
 
-        if floatItem and floatItem._canvas ~= canvas then
-            needRecreate = true
-        end
         if needRecreate then
             floatItem = nil
             CreateFloat()
@@ -1144,300 +1141,7 @@ end
 -- END WALLHACK
 -- ============================================================
 
--- ============================================================
--- GLOW CHARACTERS + GUNS — 100% CYAN FIX 💥
--- Format: LinearColor(0, 255, 255, 100) — same as original RED format
--- Toggle: ESP Tab → "Glow Characters"
--- ============================================================
-do
-    local FLinearColor_GC = import("LinearColor")
 
-    local _gc = {
-        ready = false,
-        processed = {},
-        lastLog = 0,
-        tickCount = 0,
-    }
-
-    -- ⭐ CYAN — exact same format as original RED (0-255, alpha 100)
-    local CYAN = FLinearColor_GC(0, 255, 255, 100)
-    local TRANSPARENT = FLinearColor_GC(0, 0, 0, 0)
-
-    -- ⭐ THICKNESS
-    local OUTLINE_THICKNESS = 50.0
-    local GUN_THICKNESS = 35.0
-    local REFRESH_EVERY = 6
-
-    local function Lg(msg)
-        local now = os.clock()
-        if (now - _gc.lastLog) > 3 then
-            _gc.lastLog = now
-            Log("[GC] " .. tostring(msg))
-        end
-    end
-
-    local function IsAlive_GC(pawn)
-        if not slua.isValid(pawn) then return false end
-        local hp = pawn.Health
-        if hp and hp > 0 then return true end
-        local status = pawn.HealthStatus
-        if status then
-            local ok, alive = pcall(SecurityCommonUtils.IsHealthStatusAlive, status)
-            if ok then return alive end
-        end
-        return false
-    end
-
-    local function EnableGlowConsole()
-        if _gc.ready then return end
-        pcall(function()
-            local KSL = import("KismetSystemLibrary")
-            local world = slua.getWorld()
-            if not KSL or not world then return end
-            KSL.ExecuteConsoleCommand(world, "r.EnableDrawDyeingColor 1")
-            KSL.ExecuteConsoleCommand(world, "r.CustomDepth 3")
-            KSL.ExecuteConsoleCommand(world, "r.IdeaOutline.Enable 1")
-            KSL.ExecuteConsoleCommand(world, "r.Highlight.Enable 1")
-            KSL.ExecuteConsoleCommand(world, "r.BloomQuality 5")
-            KSL.ExecuteConsoleCommand(world, "r.DefaultFeature.Bloom 1")
-            KSL.ExecuteConsoleCommand(world, "r.Bloom.Intensity 2.0")
-            _gc.ready = true
-            Lg("Console enabled")
-        end)
-    end
-
-    -- ============================================================
-    -- ⭐ APPLY CYAN OUTLINE (EXACT FORMAT AS ORIGINAL RED)
-    -- ============================================================
-    local function ApplyOutlineToMesh(mesh, thickness)
-        if not mesh or not slua.isValid(mesh) then return end
-        pcall(function()
-            -- ⭐ STEP 1: DYEING OFF (no body fill)
-            mesh:SetDrawDyeing(false)
-            mesh:SetDrawDyeingMode(0)
-
-            -- ⭐ STEP 2: HIGHLIGHT OFF + transparent (no yellow)
-            mesh:SetDrawHighlight(false)
-            mesh:SetHighlightCanBeOccluded(false)
-            pcall(function() mesh:OverrideHighlightColor(TRANSPARENT) end)
-
-            -- ⭐ STEP 3: DYEING COLORS to CYAN (backup in case dyeing re-enabled)
-            mesh:SetVisibleDyeingColor(CYAN)
-            mesh:SetOccludedDyeingColor(CYAN)
-
-            -- ⭐ STEP 4: OUTLINE with CYAN (exact same API as original)
-            mesh:SetDrawIdeaOutline(true)
-            mesh:SetIdeaOutlineNew(true)
-            mesh:SetIdeaOutlineOcclusionHighlight(true)
-            mesh:OverrideIdeaOutlineColor(CYAN)
-            mesh:SetIdeaOutlineOcclusionColor(CYAN)
-            mesh:OverrideIdeaOutlineThickness(thickness or OUTLINE_THICKNESS)
-            mesh:SetIdeaOverrideOutlineAndOcclusion(true)
-
-            -- ⭐ STEP 5: Custom depth
-            mesh:SetRenderCustomDepth(true)
-            mesh:SetCustomDepthStencilValue(255)
-        end)
-    end
-
-    local function DisableOutlineFromMesh(mesh)
-        if not mesh or not slua.isValid(mesh) then return end
-        pcall(function()
-            if mesh.SetDrawDyeing then mesh:SetDrawDyeing(false) end
-            if mesh.SetDrawDyeingMode then mesh:SetDrawDyeingMode(0) end
-            if mesh.SetDrawHighlight then mesh:SetDrawHighlight(false) end
-            if mesh.SetDrawIdeaOutline then mesh:SetDrawIdeaOutline(false) end
-            if mesh.SetIdeaOutlineNew then mesh:SetIdeaOutlineNew(false) end
-            if mesh.SetIdeaOutlineOcclusionHighlight then mesh:SetIdeaOutlineOcclusionHighlight(false) end
-            if mesh.SetIdeaOverrideOutlineAndOcclusion then mesh:SetIdeaOverrideOutlineAndOcclusion(false) end
-            if mesh.SetRenderCustomDepth then mesh:SetRenderCustomDepth(false) end
-        end)
-    end
-
-    local function DisableGlowAll()
-        pcall(function()
-            local KSL = import("KismetSystemLibrary")
-            local world = slua.getWorld()
-            if KSL and world then
-                KSL.ExecuteConsoleCommand(world, "r.EnableDrawDyeingColor 0")
-                KSL.ExecuteConsoleCommand(world, "r.IdeaOutline.Enable 0")
-                KSL.ExecuteConsoleCommand(world, "r.Highlight.Enable 0")
-            end
-
-            for key, mesh in pairs(_gc.processed) do
-                if mesh and slua.isValid(mesh) then
-                    DisableOutlineFromMesh(mesh)
-                end
-            end
-
-            _gc.processed = {}
-            _gc.ready = false
-            Lg("Restored")
-        end)
-    end
-
-    -- ============================================================
-    -- GET ALL WEAPON MESHES
-    -- ============================================================
-    local function GetWeaponMeshes(pawn)
-        local meshes = {}
-        if not slua.isValid(pawn) then return meshes end
-
-        pcall(function()
-            if pawn.GetCurrentWeapon then
-                local w = pawn:GetCurrentWeapon()
-                if w and slua.isValid(w) and w.Mesh and slua.isValid(w.Mesh) then
-                    table.insert(meshes, w.Mesh)
-                end
-            end
-        end)
-
-        pcall(function()
-            local wm = pawn.WeaponManagerComponent
-            if wm and slua.isValid(wm) and wm.CurrentWeaponReplicated then
-                local w = wm.CurrentWeaponReplicated
-                if w and slua.isValid(w) and w.Mesh and slua.isValid(w.Mesh) then
-                    table.insert(meshes, w.Mesh)
-                end
-            end
-        end)
-
-        pcall(function()
-            local SMC = import("SkeletalMeshComponent")
-            if SMC and pawn.GetComponentsByClass then
-                local comps = pawn:GetComponentsByClass(SMC)
-                if comps then
-                    local n = type(comps.Num) == "function" and comps:Num() or 0
-                    for i = 0, n - 1 do
-                        local c = comps:Get(i)
-                        if c and slua.isValid(c) then
-                            local cName = tostring(c):lower()
-                            if cName:find("weapon") or cName:find("gun") or cName:find("rifle") or cName:find("pistol") then
-                                table.insert(meshes, c)
-                            end
-                        end
-                    end
-                end
-            end
-        end)
-
-        pcall(function()
-            local STC = import("StaticMeshComponent")
-            if STC and pawn.GetComponentsByClass then
-                local comps = pawn:GetComponentsByClass(STC)
-                if comps then
-                    local n = type(comps.Num) == "function" and comps:Num() or 0
-                    for i = 0, n - 1 do
-                        local c = comps:Get(i)
-                        if c and slua.isValid(c) then
-                            local cName = tostring(c):lower()
-                            if cName:find("weapon") or cName:find("gun") or cName:find("rifle") or cName:find("pistol") or cName:find("melee") then
-                                table.insert(meshes, c)
-                            end
-                        end
-                    end
-                end
-            end
-        end)
-
-        return meshes
-    end
-
-    local function ProcessPawnOutline(pawn)
-        if not slua.isValid(pawn) then return false end
-
-        if pawn.Mesh and slua.isValid(pawn.Mesh) then
-            ApplyOutlineToMesh(pawn.Mesh, OUTLINE_THICKNESS)
-            _gc.processed[tostring(pawn.Mesh)] = pawn.Mesh
-        end
-
-        local avatarComp = pawn.CharacterAvatarComp2_BP
-            or (pawn.getAvatarComponent2 and pawn:getAvatarComponent2())
-        if avatarComp and slua.isValid(avatarComp) and avatarComp.GetMeshCompBySlot then
-            for _, slot in ipairs({0, 1, 2, 3, 4, 5, 6, 7}) do
-                local meshComp = avatarComp:GetMeshCompBySlot(slot)
-                if meshComp and slua.isValid(meshComp) then
-                    ApplyOutlineToMesh(meshComp, OUTLINE_THICKNESS)
-                    _gc.processed[tostring(meshComp)] = meshComp
-                end
-            end
-        end
-
-        local weaponMeshes = GetWeaponMeshes(pawn)
-        for _, wMesh in ipairs(weaponMeshes) do
-            if wMesh and slua.isValid(wMesh) then
-                ApplyOutlineToMesh(wMesh, GUN_THICKNESS)
-                _gc.processed[tostring(wMesh)] = wMesh
-            end
-        end
-
-        return true
-    end
-
-    local function GlowCharsTick()
-        local cfg = _G.LexusConfig
-        if not cfg then return end
-
-        if not cfg.GlowChars then
-            if _gc.ready then
-                DisableGlowAll()
-            end
-            return
-        end
-
-        EnableGlowConsole()
-
-        local lp = GameplayData.GetPlayerCharacter()
-        if not slua.isValid(lp) then return end
-
-        local allPawns = Game:GetAllPlayerPawns() or {}
-
-        for _, pawn in pairs(allPawns) do
-            if slua.isValid(pawn) then
-                local isSelf = (pawn == lp)
-                local alive = isSelf or IsAlive_GC(pawn)
-                if alive then
-                    local pawnKey = pawn.PlayerKey and ("P_" .. tostring(pawn.PlayerKey)) or tostring(pawn)
-                    local skip = _gc.processed[pawnKey]
-                    if not skip then
-                        ProcessPawnOutline(pawn)
-                        _gc.processed[pawnKey] = true
-                    end
-                end
-            end
-        end
-
-        _gc.tickCount = _gc.tickCount + 1
-        if _gc.tickCount % REFRESH_EVERY == 0 then
-            _gc.processed = {}
-        end
-    end
-
-    local function StartGlowCharsTicker()
-        local ok = pcall(function()
-            local t = require("common.time_ticker")
-            if t and t.AddTimerLoop then
-                t.AddTimerLoop(0, function() pcall(GlowCharsTick) end, -1, 0.15)
-                return true
-            end
-            return false
-        end)
-        if not ok then
-            pcall(function()
-                local t = require("common.time_ticker")
-                if t and t.AddTimerOnce then t.AddTimerOnce(1.0, StartGlowCharsTicker) end
-            end)
-        end
-    end
-    StartGlowCharsTicker()
-
-    _G._GlowCharsCleanup = DisableGlowAll
-    _G._GlowCharsTick = GlowCharsTick
-    Log("[GLOW CHARACTERS] Loaded — CYAN outline (fixed)")
-end
--- ============================================================
--- END GLOW CHARACTERS
--- ============================================================
 
 
 -- ============================================================
@@ -2873,27 +2577,16 @@ do
         end
         if not (mc and slua.isValid(mc)) then return end
 
-        -- ⭐ SET RELATIVE ROTATION (safe FRotator + fallback rotation calls)
-        local RotClass = rawget(_G, "FRotator") or (import and pcall(import, "Rotator") and import("Rotator"))
-        local ok = false
-        if RotClass then
-            local rot = RotClass(0, _pd.danceValue, 0)
-            ok = pcall(function() mc.RelativeRotation = rot end)
-            if not ok then
-                pcall(function()
-                    if mc.K2_SetRelativeRotation then
-                        mc:K2_SetRelativeRotation(rot, false, nil, false)
-                    end
-                end)
-            end
+        -- ⭐ SET RELATIVE ROTATION (same as C++ MeshContainer->RelativeRotation = {0, DanceValue, 0})
+        local rot = FRotator(0, _pd.danceValue, 0)
+        local ok = pcall(function() mc.RelativeRotation = rot end)
+        if not ok then
+            pcall(function()
+                if mc.K2_SetRelativeRotation then
+                    mc:K2_SetRelativeRotation(rot, false, nil, false)
+                end
+            end)
         end
-        pcall(function()
-            if mc.K2_AddLocalRotation then
-                mc:K2_AddLocalRotation(RotClass and RotClass(0, SPIN_SPEED, 0) or {Pitch=0, Yaw=SPIN_SPEED, Roll=0}, false, nil, false)
-            elseif player.K2_AddActorLocalRotation then
-                player:K2_AddActorLocalRotation(RotClass and RotClass(0, SPIN_SPEED, 0) or {Pitch=0, Yaw=SPIN_SPEED, Roll=0}, false, nil, false)
-            end
-        end)
 
         -- ⭐ INCREMENT (same as C++: DanceValue += DancerValue; if >=360 reset; DanceValue += 30)
         _pd.danceValue = _pd.danceValue + _pd.dancerValue
@@ -5590,73 +5283,41 @@ do
         end
         if not (currentWeapon and slua.isValid(currentWeapon)) then return end
 
-        local targets = {}
-        local function addTarget(obj)
-            if obj and slua.isValid(obj) then
-                for _, existing in ipairs(targets) do
-                    if existing == obj then return end
-                end
-                table.insert(targets, obj)
-            end
-        end
+        local shootWeapon = nil
         pcall(function()
-            addTarget(currentWeapon.ShootWeaponEntity_GEN_VARIABLE)
-            addTarget(currentWeapon.ShootWeaponEntity)
-            addTarget(currentWeapon.ShootWeaponComponent)
-            addTarget(currentWeapon.ShootWeapon)
-            addTarget(currentWeapon)
-            local swe = currentWeapon.ShootWeaponEntity or currentWeapon.ShootWeaponEntity_GEN_VARIABLE
-            if swe and slua.isValid(swe) then
-                addTarget(swe.RecoilInfo)
-                addTarget(swe.GunRecoilInfo)
-            end
+            shootWeapon = currentWeapon.ShootWeaponEntity_GEN_VARIABLE or currentWeapon.ShootWeaponEntity
         end)
-        if #targets == 0 then return end
+        if not (shootWeapon and slua.isValid(shootWeapon)) then return end
 
-        _nr.targets = _nr.targets or {}
-        local function saveT(tKey, k, v)
-            _nr.orig[tKey] = _nr.orig[tKey] or {}
-            if _nr.orig[tKey][k] == nil and v ~= nil then
-                _nr.orig[tKey][k] = tonumber(v)
-            end
+        if _nr.shootComp ~= shootWeapon then
+            _nr.shootComp = shootWeapon
+            _nr.orig = {}
         end
 
-        local props = {
-            "AccessoriesHRecoilFactor", "AccessoriesVRecoilFactor",
-            "RecoilKickADS", "RecoilKick", "RecoilH", "RecoilV",
-            "VerticalRecoil", "HorizontalRecoil", "RecoilModifier",
-            "RecoilYawScale", "RecoilPitchScale", "CameraShakeScale"
-        }
-        for _, obj in ipairs(targets) do
-            local tKey = tostring(obj)
-            _nr.targets[tKey] = obj
-            for _, pName in ipairs(props) do
-                pcall(function()
-                    local cur = obj[pName]
-                    if cur ~= nil then
-                        saveT(tKey, pName, cur)
-                        obj[pName] = 0.0
-                    end
-                end)
-            end
+        local function save(k, v)
+            if _nr.orig[k] == nil then _nr.orig[k] = tonumber(v) end
         end
+
+        pcall(function()
+            save("AccessoriesHRecoilFactor", shootWeapon.AccessoriesHRecoilFactor)
+            save("AccessoriesVRecoilFactor", shootWeapon.AccessoriesVRecoilFactor)
+
+            shootWeapon.AccessoriesHRecoilFactor = 0.00
+            shootWeapon.AccessoriesVRecoilFactor = 0.00
+        end)
 
         _nr.applied = true
     end
 
     local function Restore()
-        if _nr.targets and _nr.orig then
-            for tKey, props in pairs(_nr.orig) do
-                local obj = _nr.targets[tKey]
-                if obj and slua.isValid(obj) then
-                    for pName, val in pairs(props) do
-                        pcall(function() obj[pName] = val end)
-                    end
-                end
-            end
+        local sw = _nr.shootComp
+        if sw and slua.isValid(sw) then
+            pcall(function()
+                if _nr.orig.AccessoriesHRecoilFactor ~= nil then sw.AccessoriesHRecoilFactor = _nr.orig.AccessoriesHRecoilFactor end
+                if _nr.orig.AccessoriesVRecoilFactor ~= nil then sw.AccessoriesVRecoilFactor = _nr.orig.AccessoriesVRecoilFactor end
+            end)
         end
         _nr.shootComp = nil
-        _nr.targets = {}
         _nr.orig = {}
         _nr.applied = false
     end
