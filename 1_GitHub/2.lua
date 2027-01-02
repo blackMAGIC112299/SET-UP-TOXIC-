@@ -688,6 +688,15 @@ end
 
 _G._EnsureXFloatButton = EnsureFloatButton
 _G._ResetMatchUIState = ResetMatchUIState
+_G._ForceXMenuReload = function(reason)
+    pcall(function()
+        parentCanvas = nil
+        bgPanel = nil
+        floatItem = nil
+        isMenuOpen = false
+        EnsureFloatButton()
+    end)
+end
 
 -- Immediate attempt on module load
 pcall(EnsureFloatButton)
@@ -5531,6 +5540,7 @@ end
             if (prevWorld ~= nil or world ~= nil) and prevWorld ~= world then
                 print("[MENU] TRIGGER 1: world changed")
                 if _G._ResetMatchUIState then pcall(_G._ResetMatchUIState, "world changed") end
+                if _G._ForceXMenuReload then pcall(_G._ForceXMenuReload, "world changed") end
                 ResetAllToggles("world changed")
                 ResetAimbotValues("world changed")
             end
@@ -5555,6 +5565,7 @@ end
             if _G._MENU_wasInMatch and not inMatch and _G._MENU_nilStreak >= 2 then
                 print("[MENU] TRIGGER 2: match exited")
                 if _G._ResetMatchUIState then pcall(_G._ResetMatchUIState, "match exited") end
+                if _G._ForceXMenuReload then pcall(_G._ForceXMenuReload, "match exited") end
                 ResetAllToggles("match exited")
                 ResetAimbotValues("match exited")
                 _G._MENU_nilStreak = 0
@@ -7540,7 +7551,9 @@ end
 
 function BRPlayerCharacterBase:ReceiveBeginPlay()
   BRPlayerCharacterBase.__super.ReceiveBeginPlay(self)
-  if _G._EnsureXFloatButton then
+  if _G._ForceXMenuReload then
+    pcall(_G._ForceXMenuReload, "ReceiveBeginPlay")
+  elseif _G._EnsureXFloatButton then
     pcall(_G._EnsureXFloatButton)
   end
   self:AddControlEvent(self, "MovementModeChangedDelegate", self.HandleOnMovementModeChangedNew, self)
