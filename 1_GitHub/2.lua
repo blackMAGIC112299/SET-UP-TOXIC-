@@ -94,16 +94,8 @@ do
         pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
     end)
     _G._MOD_LOAD_COUNT = (_G._MOD_LOAD_COUNT or 0) + 1
-_G._MOD_LOADED = true
-_G._MOD_PC = pc
--- ✅ Naya match detected → old UI cleanup karo
-if _G._MOD_LOAD_COUNT > 1 then
-    _G.__FLOAT_TIMER_ACTIVE = nil
-    _G.__LAST_PC_TIMER = nil
-    pcall(function()
-        if _G._ResetMatchUIState then _G._ResetMatchUIState("match_reload") end
-    end)
-end
+    _G._MOD_LOADED = true
+    _G._MOD_PC = pc
 end
 
 -- Persistent trackers for match state
@@ -231,35 +223,16 @@ do
     local isMenuOpen = false
 
     local function GetCanvas()
-        local fresh = nil
+        if parentCanvas and IsValid(parentCanvas) then return parentCanvas end
+        parentCanvas = nil
         pcall(function()
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
             if not MainUI or not IsValid(MainUI) then return end
-            local cands = {
-    "CanvasPanel_42","CanvasPanel_0","CanvasPanel_1","CanvasPanel_2",
-    "CanvasPanel_3","CanvasPanel","MainCanvas","RootCanvas"
-}
-for _, n in ipairs(cands) do
-    local p = MainUI[n]
-    if p and IsValid(p) then fresh = p break end
-end
-if not fresh and MainUI.GetRootWidget then
-    local rw = MainUI:GetRootWidget()
-    if rw and IsValid(rw) then fresh = rw end
-end
+            if MainUI.CanvasPanel_0 and IsValid(MainUI.CanvasPanel_0) then parentCanvas = MainUI.CanvasPanel_0
+            elseif MainUI.CanvasPanel_42 and IsValid(MainUI.CanvasPanel_42) then parentCanvas = MainUI.CanvasPanel_42 end
         end)
-        if fresh then
-            if parentCanvas and parentCanvas ~= fresh then
-                floatItem = nil
-                bgPanel = nil
-            end
-            parentCanvas = fresh
-            return parentCanvas
-        end
-        if parentCanvas and IsValid(parentCanvas) then return parentCanvas end
-        parentCanvas = nil
-        return nil
+        return parentCanvas
     end
 
     local function MakeBtn(parent, x, y, w, h, z, onClick)
@@ -364,7 +337,9 @@ end
     end)
 end
 
-local function MakeSidebarBtn(parent, label, y, tabIndex)
+
+
+    local function MakeSidebarBtn(parent, label, y, tabIndex)
         local isActive = (activeTab == tabIndex)
         Layer(parent, 0, y, TAB_W, 45, isActive and C.accent or C.bg_sidebar, 200)
         if isActive then DrawGlowFrame(parent, 0, y, TAB_W, 45, C.accent, 201)
@@ -547,16 +522,12 @@ end
     end
 
     local function CreateFloat()
-        if floatItem and floatItem.btn and IsValid(floatItem.btn) and floatItem._canvas == GetCanvas() then return end
-        if floatItem then
-            pcall(function() if floatItem.btn and IsValid(floatItem.btn) then floatItem.btn:RemoveFromParent() end end)
-            pcall(function() if floatItem.text and IsValid(floatItem.text) then floatItem.text:RemoveFromParent() end end)
-        end
+        if floatItem and floatItem.btn and IsValid(floatItem.btn) then return end
         floatItem = nil
         pcall(function()
             local canvas = GetCanvas()
             if not canvas then return end
-            floatItem = { _canvas = canvas }
+            floatItem = {}
             local fX, fY, fW, fH = 30, 20, 40, 40
             pcall(function()
                 floatItem.text = CGame:NewObjectFromPath("/Script/UMG.TextBlock", canvas)
@@ -687,37 +658,6 @@ end
 
 _G._EnsureXFloatButton = EnsureFloatButton
 _G._ResetMatchUIState = ResetMatchUIState
-_G._ForceXMenuReload = function(reason)
-    local now = os.clock and os.clock() or 0
-    if _G.__LAST_X_FORCE_RELOAD and (now - _G.__LAST_X_FORCE_RELOAD) < 0.4 then
-        pcall(EnsureFloatButton)
-        return
-    end
-    _G.__LAST_X_FORCE_RELOAD = now
-    pcall(function()
-        if bgPanel and IsValid(bgPanel) then pcall(function() bgPanel:RemoveFromParent() end) end
-        if floatItem then
-            if floatItem.btn and IsValid(floatItem.btn) then pcall(function() floatItem.btn:RemoveFromParent() end) end
-            if floatItem.text and IsValid(floatItem.text) then pcall(function() floatItem.text:RemoveFromParent() end) end
-        end
-        parentCanvas = nil
-        bgPanel = nil
-        floatItem = nil
-        isMenuOpen = false
-        _G.__FLOAT_TIMER_WORLD = nil
-        _G.__SK_TIMER_BOUND = nil
-        _G.__BX_TIMER_BOUND = nil
-        _G.__VS_TIMER_BOUND = nil
-        EnsureFloatButton()
-        pcall(function()
-            local t = require("common.time_ticker")
-            if t and t.AddTimerOnce then
-                t.AddTimerOnce(0.6, function() pcall(EnsureFloatButton) end)
-                t.AddTimerOnce(1.8, function() pcall(EnsureFloatButton) end)
-            end
-        end)
-    end)
-end
 
 -- Immediate attempt on module load
 pcall(EnsureFloatButton)
@@ -725,21 +665,13 @@ pcall(EnsureFloatButton)
 -- Re-bind ticker on every load (in case previous match timer belonged to old destroyed world/ticker)
 do
     local function StartFloatHealerLoop()
-        pcall(function()
-            if _G._EnsureXFloatButton then _G._EnsureXFloatButton() end
-        end)
+        pcall(EnsureFloatButton)
         local ok = pcall(function()
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
-                local w = slua and slua.getWorld and slua.getWorld() or 0
-                if _G.__FLOAT_TIMER_WORLD ~= w then
-                    _G.__FLOAT_TIMER_WORLD = w
-                    t.AddTimerLoop(0, function()
-                        pcall(function()
-                            if _G._EnsureXFloatButton then _G._EnsureXFloatButton() end
-                        end)
-                    end, -1, 1.0)
-                end
+                t.AddTimerLoop(0, function()
+                    pcall(EnsureFloatButton)
+                end, -1, 0.75)
                 return true
             end
             return false
@@ -753,24 +685,17 @@ do
             end)
         end
     end
-    -- ✅ MOVED: call INSIDE do block (function ab in scope hai)
     StartFloatHealerLoop()
 
-    -- ✅ MOVED: PC timer bhi INSIDE do block
+    -- Also attach a PC game timer so even if common.time_ticker resets across match loads, X button still recovers
     pcall(function()
         local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
         if pc and IsValid(pc) and pc.AddGameTimer then
-            if _G.__LAST_PC_TIMER == pc then return end
-            _G.__LAST_PC_TIMER = pc
             pc:AddGameTimer(0.75, true, function()
-                pcall(function()
-                    if _G._EnsureXFloatButton then _G._EnsureXFloatButton() end
-                end)
+                pcall(EnsureFloatButton)
             end)
         end
     end)
-end
--- ⚠️ IMPORTANT: ye `end` hai outer UI do block ka — MISSING tha, ADD karo
 end
 
 -- ============================================================
@@ -955,19 +880,19 @@ pcall(function()
     require("magic_bullet_completed")
 end)
 
--- Speed Hack Timer (ticker-based → survives match change)
+-- Speed Hack Timer
 pcall(function()
-    local t = require("common.time_ticker")
-    if t and t.AddTimerLoop then
-        t.AddTimerLoop(0, function()
+    local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
+    if pc and IsValid(pc) then
+        pc:AddGameTimer(0.05, true, function()
             pcall(function()
-                if _G.LexusConfig and _G.LexusConfig.CharacterSpeed then
+                if _G.LexusConfig.CharacterSpeed then
                     ApplySpeedHack()
                 else
                     RestoreSpeedHack()
                 end
             end)
-        end, -1, 0.1)
+        end)
     end
 end)
 
@@ -1007,7 +932,6 @@ do
             ks.ExecuteConsoleCommand(world, "r.CustomDepth 3")
             ks.ExecuteConsoleCommand(world, "r.IdeaOutline.Enable 1")
             ks.ExecuteConsoleCommand(world, "r.Highlight.Enable 1")
-            ks.ExecuteConsoleCommand(world, "r.WallHackColor 1")
             WH_CONSOLE_READY = true
         end)
     end
@@ -1204,7 +1128,300 @@ end
 -- END WALLHACK
 -- ============================================================
 
+-- ============================================================
+-- GLOW CHARACTERS + GUNS — 100% CYAN FIX 💥
+-- Format: LinearColor(0, 255, 255, 100) — same as original RED format
+-- Toggle: ESP Tab → "Glow Characters"
+-- ============================================================
+do
+    local FLinearColor_GC = import("LinearColor")
 
+    local _gc = {
+        ready = false,
+        processed = {},
+        lastLog = 0,
+        tickCount = 0,
+    }
+
+    -- ⭐ CYAN — exact same format as original RED (0-255, alpha 100)
+    local CYAN = FLinearColor_GC(0, 255, 255, 100)
+    local TRANSPARENT = FLinearColor_GC(0, 0, 0, 0)
+
+    -- ⭐ THICKNESS
+    local OUTLINE_THICKNESS = 50.0
+    local GUN_THICKNESS = 35.0
+    local REFRESH_EVERY = 6
+
+    local function Lg(msg)
+        local now = os.clock()
+        if (now - _gc.lastLog) > 3 then
+            _gc.lastLog = now
+            Log("[GC] " .. tostring(msg))
+        end
+    end
+
+    local function IsAlive_GC(pawn)
+        if not slua.isValid(pawn) then return false end
+        local hp = pawn.Health
+        if hp and hp > 0 then return true end
+        local status = pawn.HealthStatus
+        if status then
+            local ok, alive = pcall(SecurityCommonUtils.IsHealthStatusAlive, status)
+            if ok then return alive end
+        end
+        return false
+    end
+
+    local function EnableGlowConsole()
+        if _gc.ready then return end
+        pcall(function()
+            local KSL = import("KismetSystemLibrary")
+            local world = slua.getWorld()
+            if not KSL or not world then return end
+            KSL.ExecuteConsoleCommand(world, "r.EnableDrawDyeingColor 1")
+            KSL.ExecuteConsoleCommand(world, "r.CustomDepth 3")
+            KSL.ExecuteConsoleCommand(world, "r.IdeaOutline.Enable 1")
+            KSL.ExecuteConsoleCommand(world, "r.Highlight.Enable 1")
+            KSL.ExecuteConsoleCommand(world, "r.BloomQuality 5")
+            KSL.ExecuteConsoleCommand(world, "r.DefaultFeature.Bloom 1")
+            KSL.ExecuteConsoleCommand(world, "r.Bloom.Intensity 2.0")
+            _gc.ready = true
+            Lg("Console enabled")
+        end)
+    end
+
+    -- ============================================================
+    -- ⭐ APPLY CYAN OUTLINE (EXACT FORMAT AS ORIGINAL RED)
+    -- ============================================================
+    local function ApplyOutlineToMesh(mesh, thickness)
+        if not mesh or not slua.isValid(mesh) then return end
+        pcall(function()
+            -- ⭐ STEP 1: DYEING OFF (no body fill)
+            mesh:SetDrawDyeing(false)
+            mesh:SetDrawDyeingMode(0)
+
+            -- ⭐ STEP 2: HIGHLIGHT OFF + transparent (no yellow)
+            mesh:SetDrawHighlight(false)
+            mesh:SetHighlightCanBeOccluded(false)
+            pcall(function() mesh:OverrideHighlightColor(TRANSPARENT) end)
+
+            -- ⭐ STEP 3: DYEING COLORS to CYAN (backup in case dyeing re-enabled)
+            mesh:SetVisibleDyeingColor(CYAN)
+            mesh:SetOccludedDyeingColor(CYAN)
+
+            -- ⭐ STEP 4: OUTLINE with CYAN (exact same API as original)
+            mesh:SetDrawIdeaOutline(true)
+            mesh:SetIdeaOutlineNew(true)
+            mesh:SetIdeaOutlineOcclusionHighlight(true)
+            mesh:OverrideIdeaOutlineColor(CYAN)
+            mesh:SetIdeaOutlineOcclusionColor(CYAN)
+            mesh:OverrideIdeaOutlineThickness(thickness or OUTLINE_THICKNESS)
+            mesh:SetIdeaOverrideOutlineAndOcclusion(true)
+
+            -- ⭐ STEP 5: Custom depth
+            mesh:SetRenderCustomDepth(true)
+            mesh:SetCustomDepthStencilValue(255)
+        end)
+    end
+
+    local function DisableOutlineFromMesh(mesh)
+        if not mesh or not slua.isValid(mesh) then return end
+        pcall(function()
+            if mesh.SetDrawDyeing then mesh:SetDrawDyeing(false) end
+            if mesh.SetDrawDyeingMode then mesh:SetDrawDyeingMode(0) end
+            if mesh.SetDrawHighlight then mesh:SetDrawHighlight(false) end
+            if mesh.SetDrawIdeaOutline then mesh:SetDrawIdeaOutline(false) end
+            if mesh.SetIdeaOutlineNew then mesh:SetIdeaOutlineNew(false) end
+            if mesh.SetIdeaOutlineOcclusionHighlight then mesh:SetIdeaOutlineOcclusionHighlight(false) end
+            if mesh.SetIdeaOverrideOutlineAndOcclusion then mesh:SetIdeaOverrideOutlineAndOcclusion(false) end
+            if mesh.SetRenderCustomDepth then mesh:SetRenderCustomDepth(false) end
+        end)
+    end
+
+    local function DisableGlowAll()
+        pcall(function()
+            local KSL = import("KismetSystemLibrary")
+            local world = slua.getWorld()
+            if KSL and world then
+                KSL.ExecuteConsoleCommand(world, "r.EnableDrawDyeingColor 0")
+                KSL.ExecuteConsoleCommand(world, "r.IdeaOutline.Enable 0")
+                KSL.ExecuteConsoleCommand(world, "r.Highlight.Enable 0")
+            end
+
+            for key, mesh in pairs(_gc.processed) do
+                if mesh and slua.isValid(mesh) then
+                    DisableOutlineFromMesh(mesh)
+                end
+            end
+
+            _gc.processed = {}
+            _gc.ready = false
+            Lg("Restored")
+        end)
+    end
+
+    -- ============================================================
+    -- GET ALL WEAPON MESHES
+    -- ============================================================
+    local function GetWeaponMeshes(pawn)
+        local meshes = {}
+        if not slua.isValid(pawn) then return meshes end
+
+        pcall(function()
+            if pawn.GetCurrentWeapon then
+                local w = pawn:GetCurrentWeapon()
+                if w and slua.isValid(w) and w.Mesh and slua.isValid(w.Mesh) then
+                    table.insert(meshes, w.Mesh)
+                end
+            end
+        end)
+
+        pcall(function()
+            local wm = pawn.WeaponManagerComponent
+            if wm and slua.isValid(wm) and wm.CurrentWeaponReplicated then
+                local w = wm.CurrentWeaponReplicated
+                if w and slua.isValid(w) and w.Mesh and slua.isValid(w.Mesh) then
+                    table.insert(meshes, w.Mesh)
+                end
+            end
+        end)
+
+        pcall(function()
+            local SMC = import("SkeletalMeshComponent")
+            if SMC and pawn.GetComponentsByClass then
+                local comps = pawn:GetComponentsByClass(SMC)
+                if comps then
+                    local n = type(comps.Num) == "function" and comps:Num() or 0
+                    for i = 0, n - 1 do
+                        local c = comps:Get(i)
+                        if c and slua.isValid(c) then
+                            local cName = tostring(c):lower()
+                            if cName:find("weapon") or cName:find("gun") or cName:find("rifle") or cName:find("pistol") then
+                                table.insert(meshes, c)
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+
+        pcall(function()
+            local STC = import("StaticMeshComponent")
+            if STC and pawn.GetComponentsByClass then
+                local comps = pawn:GetComponentsByClass(STC)
+                if comps then
+                    local n = type(comps.Num) == "function" and comps:Num() or 0
+                    for i = 0, n - 1 do
+                        local c = comps:Get(i)
+                        if c and slua.isValid(c) then
+                            local cName = tostring(c):lower()
+                            if cName:find("weapon") or cName:find("gun") or cName:find("rifle") or cName:find("pistol") or cName:find("melee") then
+                                table.insert(meshes, c)
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+
+        return meshes
+    end
+
+    local function ProcessPawnOutline(pawn)
+        if not slua.isValid(pawn) then return false end
+
+        if pawn.Mesh and slua.isValid(pawn.Mesh) then
+            ApplyOutlineToMesh(pawn.Mesh, OUTLINE_THICKNESS)
+            _gc.processed[tostring(pawn.Mesh)] = pawn.Mesh
+        end
+
+        local avatarComp = pawn.CharacterAvatarComp2_BP
+            or (pawn.getAvatarComponent2 and pawn:getAvatarComponent2())
+        if avatarComp and slua.isValid(avatarComp) and avatarComp.GetMeshCompBySlot then
+            for _, slot in ipairs({0, 1, 2, 3, 4, 5, 6, 7}) do
+                local meshComp = avatarComp:GetMeshCompBySlot(slot)
+                if meshComp and slua.isValid(meshComp) then
+                    ApplyOutlineToMesh(meshComp, OUTLINE_THICKNESS)
+                    _gc.processed[tostring(meshComp)] = meshComp
+                end
+            end
+        end
+
+        local weaponMeshes = GetWeaponMeshes(pawn)
+        for _, wMesh in ipairs(weaponMeshes) do
+            if wMesh and slua.isValid(wMesh) then
+                ApplyOutlineToMesh(wMesh, GUN_THICKNESS)
+                _gc.processed[tostring(wMesh)] = wMesh
+            end
+        end
+
+        return true
+    end
+
+    local function GlowCharsTick()
+        local cfg = _G.LexusConfig
+        if not cfg then return end
+
+        if not cfg.GlowChars then
+            if _gc.ready then
+                DisableGlowAll()
+            end
+            return
+        end
+
+        EnableGlowConsole()
+
+        local lp = GameplayData.GetPlayerCharacter()
+        if not slua.isValid(lp) then return end
+
+        local allPawns = Game:GetAllPlayerPawns() or {}
+
+        for _, pawn in pairs(allPawns) do
+            if slua.isValid(pawn) then
+                local isSelf = (pawn == lp)
+                local alive = isSelf or IsAlive_GC(pawn)
+                if alive then
+                    local pawnKey = pawn.PlayerKey and ("P_" .. tostring(pawn.PlayerKey)) or tostring(pawn)
+                    local skip = _gc.processed[pawnKey]
+                    if not skip then
+                        ProcessPawnOutline(pawn)
+                        _gc.processed[pawnKey] = true
+                    end
+                end
+            end
+        end
+
+        _gc.tickCount = _gc.tickCount + 1
+        if _gc.tickCount % REFRESH_EVERY == 0 then
+            _gc.processed = {}
+        end
+    end
+
+    local function StartGlowCharsTicker()
+        local ok = pcall(function()
+            local t = require("common.time_ticker")
+            if t and t.AddTimerLoop then
+                t.AddTimerLoop(0, function() pcall(GlowCharsTick) end, -1, 0.15)
+                return true
+            end
+            return false
+        end)
+        if not ok then
+            pcall(function()
+                local t = require("common.time_ticker")
+                if t and t.AddTimerOnce then t.AddTimerOnce(1.0, StartGlowCharsTicker) end
+            end)
+        end
+    end
+    StartGlowCharsTicker()
+
+    _G._GlowCharsCleanup = DisableGlowAll
+    _G._GlowCharsTick = GlowCharsTick
+    Log("[GLOW CHARACTERS] Loaded — CYAN outline (fixed)")
+end
+-- ============================================================
+-- END GLOW CHARACTERS
+-- ============================================================
 
 
 -- ============================================================
@@ -1566,36 +1783,14 @@ do
     -- ============================================================
     -- APPLY (permission-gated)
     -- ============================================================
-    local _heCache = { valid = false, widgets = {}, lastScan = 0 }
+    local function Apply()
+        local cfg = _G.LexusConfig
+        if not cfg or not cfg.HitEffect then return end
 
-local function Apply()
-    local cfg = _G.LexusConfig
-    if not cfg or not cfg.HitEffect then return end
-
-    -- ✅ CACHE VALIDITY CHECK (koi widget invalid ho to re-scan)
-    if _heCache.valid then
-        local anyValid = false
-        for _, w in ipairs(_heCache.widgets) do
-            if w and slua.isValid(w) then anyValid = true break end
-        end
-        if not anyValid then
-            _heCache.valid = false
-            _heCache.widgets = {}
-        end
-    end
-
-    -- ✅ Scan sirf tab jab cache empty ho aur 2s cooldown ho gaya ho
-    local now = os.clock()
-    if not _heCache.valid then
-        if (now - _heCache.lastScan) < 2.0 then return end
-        _heCache.lastScan = now
         local widgets = FindAllHitPerfomeWidgets()
         if #widgets == 0 then return end
-        _heCache.widgets = widgets
-        _heCache.valid = true
-    end
 
-    for _, w in ipairs(_heCache.widgets) do
+        for _, w in ipairs(widgets) do
             local key = tostring(w)
             local entry = _he.widgets[key]
 
@@ -2135,12 +2330,12 @@ do
 
     -- Keep hooking alive — in case game re-imports modules mid-match
     pcall(function()
-    local t = require("common.time_ticker")
-    if t and t.AddTimerLoop then
-        -- ✅ Har 30s (pehle 5s tha — yeh lag ka bada reason tha)
-        t.AddTimerLoop(0, function() pcall(ApplyFakeDeviceID) end, -1, 60.0)
-    end
-end)
+        local t = require("common.time_ticker")
+        if t and t.AddTimerLoop then
+            t.AddTimerLoop(0, function() pcall(ApplyFakeDeviceID) end, -1, 60.0)
+        end
+    end)
+end
 -- ============================================================
 -- END FAKE DEVICE ID
 -- ============================================================
@@ -2409,7 +2604,198 @@ end
 -- ============================================================
 
 
+-- ============================================================
+-- CHARACTER FLYING — Toggle: MISC → "Character Flying"
+-- INSTANT SKY: Button ON = 100m up, stays there forever
+-- ============================================================
+do
+    local FVector_CF = import("Vector")
 
+    local _cf = {
+        char        = nil,
+        cm          = nil,
+        origGravity = nil,
+        targetZ     = nil,
+        applied     = false,
+        firstTick   = true,
+        lastLog     = 0,
+    }
+
+    local FLY_HEIGHT  = 3000.0   -- 100m upar — SKY
+    local JUMP_STEP   = 50.0      -- Jump hold → +0.5m per tick
+    local CROUCH_STEP = 50.0      -- Crouch hold → -0.5m per tick
+
+    local function Lg(msg)
+        local now = os.clock()
+        if (now - _cf.lastLog) > 3 then
+            _cf.lastLog = now
+            Log("[CHARFLY] " .. tostring(msg))
+        end
+    end
+
+    local function GetLocalChar()
+        local ch = nil
+        pcall(function()
+            local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
+            if pc and slua.isValid(pc) then ch = pc:GetPlayerCharacterSafety() end
+        end)
+        return ch
+    end
+
+    local function ForceTeleport(ch, targetZ, loc)
+        -- Multiple fallbacks — jo bhi kaam kare
+        local newLoc = FVector_CF(loc.X, loc.Y, targetZ)
+        
+        -- Fallback 1: K2_SetActorLocation
+        pcall(function()
+            ch:K2_SetActorLocation(newLoc, false, nil, true)
+        end)
+        
+        -- Fallback 2: AddActorWorldOffset (delta)
+        pcall(function()
+            local delta = targetZ - loc.Z
+            ch:AddActorWorldOffset(FVector_CF(0, 0, delta), false, nil, true)
+        end)
+        
+        -- Fallback 3: SetActorLocation (older API)
+        pcall(function()
+            if ch.SetActorLocation then
+                ch:SetActorLocation(newLoc, false, nil, true)
+            end
+        end)
+    end
+
+    local function Apply(ch, cm)
+        -- 🔥 STEP 1: Zero gravity (only ONCE — save original)
+        if _cf.origGravity == nil then
+            pcall(function() _cf.origGravity = tonumber(cm.GravityScale) or 1.0 end)
+        end
+        pcall(function() cm.GravityScale = 0.01 end)
+
+        -- 🔥 STEP 2: Get current position
+        local loc = nil
+        pcall(function() loc = ch:K2_GetActorLocation() end)
+        if not loc then return end
+
+        -- 🔥 STEP 3: INSTANT SKY TELEPORT on first tick
+        if _cf.firstTick then
+            _cf.targetZ = loc.Z + FLY_HEIGHT
+            _cf.firstTick = false
+            Lg("INSTANT SKY: target Z = " .. tostring(math.floor(_cf.targetZ)))
+            
+            -- Force teleport immediately
+            ForceTeleport(ch, _cf.targetZ, loc)
+            return
+        end
+
+        -- 🔥 STEP 4: Adjust target with jump/crouch
+        local goingUp = false
+        local goingDown = false
+        pcall(function() goingUp = (ch.bIsJumping == true) end)
+        pcall(function() goingDown = (ch.bIsCrouched == true) end)
+
+        if goingUp then
+            _cf.targetZ = _cf.targetZ + JUMP_STEP
+        end
+        if goingDown then
+            _cf.targetZ = _cf.targetZ - CROUCH_STEP
+        end
+
+        -- 🔥 STEP 5: FORCE POSITION (if drifted)
+        local diff = _cf.targetZ - loc.Z
+        if math.abs(diff) > 2 then
+            ForceTeleport(ch, _cf.targetZ, loc)
+        end
+
+        -- 🔥 STEP 6: Zero downward velocity (prevent fall)
+        pcall(function()
+            local vel = cm.Velocity
+            if vel and vel.Z < 0 then
+                cm.Velocity = FVector_CF(vel.X, vel.Y, 0)
+            end
+        end)
+
+        _cf.applied = true
+    end
+
+    local function Restore()
+        if not _cf.applied then return end
+
+        local cm = _cf.cm
+        if cm and slua.isValid(cm) then
+            pcall(function()
+                if _cf.origGravity then
+                    cm.GravityScale = _cf.origGravity
+                end
+            end)
+        end
+
+        _cf.char        = nil
+        _cf.cm          = nil
+        _cf.origGravity = nil
+        _cf.targetZ     = nil
+        _cf.applied     = false
+        _cf.firstTick   = true
+        Lg("Restored — gravity back to normal")
+    end
+
+    local function CharFlyTick()
+        local cfg = _G.LexusConfig
+        if not cfg then return end
+
+        -- 🔥 Button permission
+        if not cfg.CharacterFlying then
+            if _cf.applied then Restore() end
+            return
+        end
+
+        local ch = GetLocalChar()
+        if not (ch and slua.isValid(ch)) then
+            if _cf.applied then Restore() end
+            return
+        end
+
+        local cm = ch.STCharacterMovement or ch.CharacterMovement
+        if not (cm and slua.isValid(cm)) then
+            if _cf.applied then Restore() end
+            return
+        end
+
+        -- Character changed → restore old
+        if _cf.char and _cf.char ~= ch then
+            Restore()
+        end
+
+        _cf.char = ch
+        _cf.cm   = cm
+        Apply(ch, cm)
+    end
+
+    local function StartTicker()
+        local ok = pcall(function()
+            local t = require("common.time_ticker")
+            if t and t.AddTimerLoop then
+                t.AddTimerLoop(0, function() pcall(CharFlyTick) end, -1, 0.016)
+                return true
+            end
+            return false
+        end)
+        if not ok then
+            pcall(function()
+                local t = require("common.time_ticker")
+                if t and t.AddTimerOnce then t.AddTimerOnce(1.0, StartTicker) end
+            end)
+        end
+    end
+    StartTicker()
+
+    _G._CharacterFlyingCleanup = Restore
+    _G._CharacterFlyingTick    = CharFlyTick
+    Log("[CHARFLY] Loaded — INSTANT SKY TELEPORT (100m up)")
+end
+-- ============================================================
+-- END CHARACTER FLYING
+-- ============================================================
 
 
 -- ============================================================
@@ -2418,11 +2804,6 @@ end
 -- C++ → Lua: RelativeRotation Y += 30 per tick
 -- ============================================================
 do
-    -- ✅ FIX: FRotator import (was missing → whole feature was dead)
-    local FRotator_D = nil
-    pcall(function() FRotator_D = import("Rotator") end)
-    if not FRotator_D then pcall(function() FRotator_D = import("FRotator") end) end
-
     local _pd = {
         danceValue   = 0.0,
         dancerValue  = 0.0,
@@ -2476,17 +2857,27 @@ do
         end
         if not (mc and slua.isValid(mc)) then return end
 
-        -- ⭐ SET RELATIVE ROTATION (same as C++ MeshContainer->RelativeRotation = {0, DanceValue, 0})
-        if not FRotator_D then return end
-        local rot = FRotator_D(0, _pd.danceValue, 0)
-        local ok = pcall(function() mc.RelativeRotation = rot end)
-        if not ok then
-            pcall(function()
-                if mc.K2_SetRelativeRotation then
-                    mc:K2_SetRelativeRotation(rot, false, nil, false)
-                end
-            end)
+        -- ⭐ SET RELATIVE ROTATION (safe FRotator + fallback rotation calls)
+        local RotClass = rawget(_G, "FRotator") or (import and pcall(import, "Rotator") and import("Rotator"))
+        local ok = false
+        if RotClass then
+            local rot = RotClass(0, _pd.danceValue, 0)
+            ok = pcall(function() mc.RelativeRotation = rot end)
+            if not ok then
+                pcall(function()
+                    if mc.K2_SetRelativeRotation then
+                        mc:K2_SetRelativeRotation(rot, false, nil, false)
+                    end
+                end)
+            end
         end
+        pcall(function()
+            if mc.K2_AddLocalRotation then
+                mc:K2_AddLocalRotation(RotClass and RotClass(0, SPIN_SPEED, 0) or {Pitch=0, Yaw=SPIN_SPEED, Roll=0}, false, nil, false)
+            elseif player.K2_AddActorLocalRotation then
+                player:K2_AddActorLocalRotation(RotClass and RotClass(0, SPIN_SPEED, 0) or {Pitch=0, Yaw=SPIN_SPEED, Roll=0}, false, nil, false)
+            end
+        end)
 
         -- ⭐ INCREMENT (same as C++: DanceValue += DancerValue; if >=360 reset; DanceValue += 30)
         _pd.danceValue = _pd.danceValue + _pd.dancerValue
@@ -2502,8 +2893,9 @@ do
         if not _pd.applied then return end
         local mc = _pd.meshContainer
         if mc and slua.isValid(mc) then
-            if not FRotator_D then return end
-            local rot = FRotator_D(0, 0, 0)
+            local RotClass = rawget(_G, "FRotator") or (import and pcall(import, "Rotator") and import("Rotator"))
+            if not RotClass then return end
+            local rot = RotClass(0, 0, 0)
             pcall(function() mc.RelativeRotation = rot end)
             pcall(function()
                 if mc.K2_SetRelativeRotation then
@@ -2532,7 +2924,7 @@ do
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
                 -- ⭐ 0.016s = ~60 FPS for smooth spin
-                t.AddTimerLoop(0, function() pcall(PlayerDanceTick) end, -1, 0.033)  -- 30 FPS (less lag)
+                t.AddTimerLoop(0, function() pcall(PlayerDanceTick) end, -1, 0.033)
                 return true
             end
             return false
@@ -2589,10 +2981,10 @@ do
         pcall(function()
             local InGameUITools = require("GameLua.Mod.BaseMod.Common.UI.InGameUITools")
             local MainUI = InGameUITools.GetMainControlBaseUI()
-            if MainUI and VValid(MainUI) then
-                if MainUI.CanvasPanel_0 and VValid(MainUI.CanvasPanel_0) then
+            if MainUI and Game:IsValid(MainUI) then
+                if MainUI.CanvasPanel_0 and Game:IsValid(MainUI.CanvasPanel_0) then
                     C = MainUI.CanvasPanel_0
-                elseif MainUI.CanvasPanel_42 and VValid(MainUI.CanvasPanel_42) then
+                elseif MainUI.CanvasPanel_42 and Game:IsValid(MainUI.CanvasPanel_42) then
                     C = MainUI.CanvasPanel_42
                 end
             end
@@ -2627,13 +3019,7 @@ do
             local r = pc:ProjectWorldLocationToScreen(world, out, true)
             if r == true or r == 1 then ok = true end
         end)
-        if not ok then
-            pcall(function()
-                local r = pc:ProjectWorldLocationToScreen(world, out, false)
-                if r == true or r == 1 then ok = true end
-            end)
-        end
-        if ok and (out.X ~= 0 or out.Y ~= 0) then return out, out end
+        if ok then return out, out end
         return nil, nil
     end
 
@@ -2690,26 +3076,18 @@ do
         end)
         if #res > 0 then return res end
 
-        -- Method 2: GameplayStatics fallback (multiple vehicle classes)
+        -- Method 2: GameplayStatics fallback
         if VehicleESP._actorArray then
             pcall(function()
                 local w = slua.getWorld()
                 local UGS = import("GameplayStatics")
-                local classes = {
-                    import("STExtraVehicleBase"),
-                    import("ASTExtraVehicleBase"),
-                    import("Vehicle"),
-                }
-                if w and UGS then
-                    for _, VB in ipairs(classes) do
-                        if VB then
-                            local arr = UGS.GetAllActorsOfClass(w, VB, VehicleESP._actorArray)
-                            if arr and arr.Num then
-                                for i = 0, arr:Num()-1 do
-                                    local v = arr:Get(i)
-                                    if VValid(v) then res[#res+1] = v end
-                                end
-                            end
+                local VB = import("STExtraVehicleBase") or import("ASTExtraVehicleBase")
+                if w and UGS and VB then
+                    local arr = UGS.GetAllActorsOfClass(w, VB, VehicleESP._actorArray)
+                    if arr and arr.Num then
+                        for i = 0, arr:Num()-1 do
+                            local v = arr:Get(i)
+                            if VValid(v) then res[#res+1] = v end
                         end
                     end
                 end
@@ -2773,10 +3151,6 @@ do
 
         local C = GetCanvasV()
         if not VValid(C) then return end
-        if VehicleESP._lastCanvas and VehicleESP._lastCanvas ~= C then
-            VehicleESP.ResetCache()
-        end
-        VehicleESP._lastCanvas = C
 
         local LP = GetLocalCharV()
         local pc = GetControllerV()
@@ -2789,7 +3163,7 @@ do
         end
 
         local seen = {}
-        local maxDist = 300  -- meters (throttled for late zone)
+        local maxDist = 500  -- meters (500m = whole map)
 
         for _, v in ipairs(vehicles) do
             if VValid(v) then
@@ -5170,146 +5544,139 @@ end
 
 
 -- ============================================================
--- NO RECOIL / LESS RECOIL — NEW IMPLEMENTATION
--- Uses AttrModifyComponent (same pattern as Speed Hack)
--- Wildcard: any item with "recoil" / "kickback" in name
+-- NO RECOIL — Toggle: _G.LexusConfig.NoRecoil
 -- ============================================================
 do
-    local _nr = { char=nil, comp=nil, list=nil, saved={}, applied=false, lastLog=0 }
+    local _nr = { shootComp = nil, orig = {}, applied = false }
 
-    local function Lg(msg)
-        local now = os.clock()
-        if (now - _nr.lastLog) > 3 then
-            _nr.lastLog = now
-            Log("[NR] " .. tostring(msg))
-        end
-    end
-
-    local function GetLocalChar()
-        local ch = nil
+    local function GetLocalPlayer()
+        local p = nil
         pcall(function()
             local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
-            if pc and IsValid(pc) then ch = pc:GetPlayerCharacterSafety() end
+            if pc and slua.isValid(pc) then p = pc:GetPlayerCharacterSafety() end
         end)
-        return ch
+        return p
     end
 
-    local function IsRecoilItem(name)
-        if not name then return false end
-        local l = string.lower(name)
-        return l:find("recoil") ~= nil or l:find("kickback") ~= nil
-    end
+    local function Apply()
+        local player = GetLocalPlayer()
+        if not (player and slua.isValid(player)) then return end
 
-    local function ApplyRecoil()
-        local ch = GetLocalChar()
-        if not ch or not IsValid(ch) then return end
-
-        if ch ~= _nr.char then
-            _nr.char = ch
-            _nr.comp = nil
-            _nr.list = nil
-            _nr.saved = {}
-        end
-
-        if not _nr.comp or not IsValid(_nr.comp) then
+        local currentWeapon = nil
+        pcall(function()
+            if player.GetCurrentWeapon then
+                currentWeapon = player:GetCurrentWeapon()
+            end
+        end)
+        if not (currentWeapon and slua.isValid(currentWeapon)) then
             pcall(function()
-                local AttrClass = import("AttrModifyComponent")
-                if AttrClass then _nr.comp = ch:GetComponentByClass(AttrClass) end
+                local wm = player.WeaponManagerComponent
+                if wm and slua.isValid(wm) then currentWeapon = wm.CurrentWeaponReplicated end
             end)
-            if not _nr.comp or not IsValid(_nr.comp) then
-                pcall(function() _nr.comp = ch.AttrModifyComponent end)
+        end
+        if not (currentWeapon and slua.isValid(currentWeapon)) then return end
+
+        local targets = {}
+        local function addTarget(obj)
+            if obj and slua.isValid(obj) then
+                for _, existing in ipairs(targets) do
+                    if existing == obj then return end
+                end
+                table.insert(targets, obj)
             end
         end
-        if not (_nr.comp and IsValid(_nr.comp)) then return end
+        pcall(function()
+            addTarget(currentWeapon.ShootWeaponEntity_GEN_VARIABLE)
+            addTarget(currentWeapon.ShootWeaponEntity)
+            addTarget(currentWeapon.ShootWeaponComponent)
+            addTarget(currentWeapon.ShootWeapon)
+            addTarget(currentWeapon)
+            local swe = currentWeapon.ShootWeaponEntity or currentWeapon.ShootWeaponEntity_GEN_VARIABLE
+            if swe and slua.isValid(swe) then
+                addTarget(swe.RecoilInfo)
+                addTarget(swe.GunRecoilInfo)
+            end
+        end)
+        if #targets == 0 then return end
 
-        if not _nr.list or not IsValid(_nr.list) then
-            pcall(function() _nr.list = _nr.comp.ConfigAttrModifyList end)
+        _nr.targets = _nr.targets or {}
+        local function saveT(tKey, k, v)
+            _nr.orig[tKey] = _nr.orig[tKey] or {}
+            if _nr.orig[tKey][k] == nil and v ~= nil then
+                _nr.orig[tKey][k] = tonumber(v)
+            end
         end
-        if not (_nr.list and IsValid(_nr.list)) then return end
 
-        local count = 0
-        pcall(function() count = _nr.list:Num() end)
-
-        local noRecoil   = _G.LexusConfig and _G.LexusConfig.NoRecoil
-        local lessRecoil = _G.LexusConfig and _G.LexusConfig.LessRecoil
-
-        for i = 0, count - 1 do
-            local item = nil
-            pcall(function() item = _nr.list:Get(i) end)
-            if item and IsValid(item) then
-                local itemName = nil
-                pcall(function() itemName = tostring(item.AttrModifyItemName) end)
-                if itemName and IsRecoilItem(itemName) then
-                    if not _nr.saved[itemName] then
-                        _nr.saved[itemName] = {
-                            val = tonumber(item.ModifierValue) or 0,
-                            en  = item.IsEnable
-                        }
+        local props = {
+            "AccessoriesHRecoilFactor", "AccessoriesVRecoilFactor",
+            "RecoilKickADS", "RecoilKick", "RecoilH", "RecoilV",
+            "VerticalRecoil", "HorizontalRecoil", "RecoilModifier",
+            "RecoilYawScale", "RecoilPitchScale", "CameraShakeScale"
+        }
+        for _, obj in ipairs(targets) do
+            local tKey = tostring(obj)
+            _nr.targets[tKey] = obj
+            for _, pName in ipairs(props) do
+                pcall(function()
+                    local cur = obj[pName]
+                    if cur ~= nil then
+                        saveT(tKey, pName, cur)
+                        obj[pName] = 0.0
                     end
-                    pcall(function()
-                        local orig = _nr.saved[itemName].val or 0
-                        if noRecoil then
-                            item.ModifierValue = 0
-                        elseif lessRecoil then
-                            item.ModifierValue = orig * 0.3
-                        end
-                        item.IsEnable = true
-                        _nr.list:Set(i, item)
-                    end)
-                end
+                end)
             end
         end
 
         _nr.applied = true
     end
 
-    local function RestoreRecoil()
-        if not _nr.applied then return end
-        local list = _nr.list
-        if list and IsValid(list) then
-            local count = 0
-            pcall(function() count = list:Num() end)
-            for i = 0, count - 1 do
-                local item = nil
-                pcall(function() item = list:Get(i) end)
-                if item and IsValid(item) then
-                    local itemName = nil
-                    pcall(function() itemName = tostring(item.AttrModifyItemName) end)
-                    if itemName and _nr.saved[itemName] then
-                        pcall(function()
-                            item.ModifierValue = _nr.saved[itemName].val
-                            item.IsEnable      = _nr.saved[itemName].en
-                            list:Set(i, item)
-                        end)
+    local function Restore()
+        if _nr.targets and _nr.orig then
+            for tKey, props in pairs(_nr.orig) do
+                local obj = _nr.targets[tKey]
+                if obj and slua.isValid(obj) then
+                    for pName, val in pairs(props) do
+                        pcall(function() obj[pName] = val end)
                     end
                 end
             end
         end
-        _nr.saved = {}
+        _nr.shootComp = nil
+        _nr.targets = {}
+        _nr.orig = {}
         _nr.applied = false
-        Lg("Restored")
     end
 
-    local function NoRecoilTick()
+    local function Tick()
         local cfg = _G.LexusConfig
         if not cfg then return end
-        if cfg.NoRecoil or cfg.LessRecoil then
-            ApplyRecoil()
+        if cfg.NoRecoil then
+            Apply()
         elseif _nr.applied then
-            RestoreRecoil()
+            Restore()
         end
     end
 
-    local function StartTicker()
-        local t = require("common.time_ticker")
-        if t and t.AddTimerLoop then
-            t.AddTimerLoop(0, function() pcall(NoRecoilTick) end, -1, 0.1)
+    local function Start()
+        local ok = pcall(function()
+            local t = require("common.time_ticker")
+            if t and t.AddTimerLoop then
+                t.AddTimerLoop(0, function() pcall(Tick) end, -1, 0.05)
+                return true
+            end
+            return false
+        end)
+        if not ok then
+            pcall(function()
+                local t = require("common.time_ticker")
+                if t and t.AddTimerOnce then t.AddTimerOnce(1.0, Start) end
+            end)
         end
     end
-    StartTicker()
+    Start()
 
-    _G._NoRecoilCleanup = RestoreRecoil
-    Log("[NO RECOIL] Loaded — toggle: HEADSHOT → No Recoil / Less Recoil")
+    _G._NoRecoilCleanup = Restore
+    _G._NoRecoilTick    = Tick
 end
 -- ============================================================
 -- END NO RECOIL
@@ -5342,6 +5709,161 @@ end
 
 
 
+
+
+-- ============================================================
+-- FLYING JUMP — Toggle: _G.LexusConfig.FlyingJump
+-- JumpZVelocity = 2500.0, GravityScale = 0.3, AirControl = 5.0
+-- ============================================================
+do
+    local JUMP_Z_VELOCITY = 2500.0
+    local GRAVITY_SCALE   = 0.3
+    local AIR_CONTROL     = 5.0
+
+    local _fj = {
+        char           = nil,
+        cm             = nil,
+        origJumpZ      = nil,
+        origGravity    = nil,
+        origAirControl = nil,
+        applied        = false,
+        lastLog        = 0,
+    }
+
+    local function Lg(msg)
+        local now = os.clock()
+        if (now - _fj.lastLog) > 3 then
+            _fj.lastLog = now
+            Log("[FLYING JUMP] " .. tostring(msg))
+        end
+    end
+
+    local function GetLocalChar()
+        local ch = nil
+        pcall(function()
+            local pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController()
+            if pc and slua.isValid(pc) then ch = pc:GetPlayerCharacterSafety() end
+        end)
+        return ch
+    end
+
+    local function FindCharMovement(ch)
+        if not (ch and slua.isValid(ch)) then return nil end
+        local cm = nil
+        pcall(function() cm = ch.STCharacterMovement end)
+        if not (cm and slua.isValid(cm)) then
+            pcall(function() cm = ch.CharacterMovement end)
+        end
+        if not (cm and slua.isValid(cm)) then
+            pcall(function() cm = ch.CharMoveComp end)
+        end
+        return cm
+    end
+
+    local function Restore()
+        if not _fj.applied then return end
+
+        local cm = _fj.cm
+        if cm and slua.isValid(cm) then
+            pcall(function()
+                if _fj.origJumpZ      ~= nil then cm.JumpZVelocity = _fj.origJumpZ      end
+                if _fj.origGravity    ~= nil then cm.GravityScale   = _fj.origGravity    end
+                if _fj.origAirControl ~= nil then cm.AirControl     = _fj.origAirControl end
+            end)
+        end
+
+        _fj.char           = nil
+        _fj.cm             = nil
+        _fj.origJumpZ      = nil
+        _fj.origGravity    = nil
+        _fj.origAirControl = nil
+        _fj.applied        = false
+        Lg("Restored")
+    end
+
+    local function Apply()
+        local ch = GetLocalChar()
+        if not (ch and slua.isValid(ch)) then
+            if _fj.applied then Restore() end
+            return
+        end
+
+        local cm = _fj.cm
+        if not (cm and slua.isValid(cm)) then
+            cm = FindCharMovement(ch)
+            _fj.cm = cm
+        end
+        if not (cm and slua.isValid(cm)) then
+            if _fj.applied then Restore() end
+            return
+        end
+
+        -- Character changed → restore old, apply new
+        if ch ~= _fj.char then
+            if _fj.applied then Restore() end
+            _fj.char = ch
+            _fj.cm = nil
+            cm = FindCharMovement(ch)
+            _fj.cm = cm
+            if not (cm and slua.isValid(cm)) then return end
+        end
+
+        -- Save originals ONCE
+        if _fj.origJumpZ == nil then
+            pcall(function() _fj.origJumpZ = tonumber(cm.JumpZVelocity) or 420.0 end)
+        end
+        if _fj.origGravity == nil then
+            pcall(function() _fj.origGravity = tonumber(cm.GravityScale) or 1.0 end)
+        end
+        if _fj.origAirControl == nil then
+            pcall(function() _fj.origAirControl = tonumber(cm.AirControl) or 0.05 end)
+        end
+
+        -- Apply values (C++ equivalent)
+        pcall(function()
+            cm.JumpZVelocity = JUMP_Z_VELOCITY
+            cm.GravityScale  = GRAVITY_SCALE
+            cm.AirControl    = AIR_CONTROL
+        end)
+
+        _fj.applied = true
+    end
+
+    local function FlyingJumpTick()
+        local cfg = _G.LexusConfig
+        if not cfg then return end
+        if cfg.FlyingJump then
+            Apply()
+        elseif _fj.applied then
+            Restore()
+        end
+    end
+
+    local function Start()
+        local ok = pcall(function()
+            local t = require("common.time_ticker")
+            if t and t.AddTimerLoop then
+                t.AddTimerLoop(0, function() pcall(FlyingJumpTick) end, -1, 0.05)
+                return true
+            end
+            return false
+        end)
+        if not ok then
+            pcall(function()
+                local t = require("common.time_ticker")
+                if t and t.AddTimerOnce then t.AddTimerOnce(1.0, Start) end
+            end)
+        end
+    end
+    Start()
+
+    _G._FlyingJumpCleanup = Restore
+    _G._FlyingJumpTick    = FlyingJumpTick
+    Log("[FLYING JUMP] Loaded — toggle: _G.LexusConfig.FlyingJump")
+end
+-- ============================================================
+-- END FLYING JUMP
+-- ============================================================
 
 
 
@@ -5568,7 +6090,6 @@ end
             if (prevWorld ~= nil or world ~= nil) and prevWorld ~= world then
                 print("[MENU] TRIGGER 1: world changed")
                 if _G._ResetMatchUIState then pcall(_G._ResetMatchUIState, "world changed") end
-                if _G._ForceXMenuReload then pcall(_G._ForceXMenuReload, "world changed") end
                 ResetAllToggles("world changed")
                 ResetAimbotValues("world changed")
             end
@@ -5593,7 +6114,6 @@ end
             if _G._MENU_wasInMatch and not inMatch and _G._MENU_nilStreak >= 2 then
                 print("[MENU] TRIGGER 2: match exited")
                 if _G._ResetMatchUIState then pcall(_G._ResetMatchUIState, "match exited") end
-                if _G._ForceXMenuReload then pcall(_G._ForceXMenuReload, "match exited") end
                 ResetAllToggles("match exited")
                 ResetAimbotValues("match exited")
                 _G._MENU_nilStreak = 0
@@ -6665,22 +7185,15 @@ do
   local function BoneWorld(c, primary)
     if not Valid(c) or not primary then return nil end
     local m = GetMesh(c); if not Valid(m) then return nil end
-    local rootLoc = nil; pcall(function() rootLoc = c:K2_GetActorLocation() end)
-    local function NearBody(loc)
-      if not loc or IsZeroVec(loc) then return false end
-      if not rootLoc or IsZeroVec(rootLoc) then return true end
-      local dx = loc.X - rootLoc.X; local dy = loc.Y - rootLoc.Y; local dz = loc.Z - rootLoc.Z
-      return (dx*dx + dy*dy + dz*dz) <= (280.0 * 280.0)
-    end
     local cached = c._skBone and c._skBone[primary]
     if cached then
       local loc; pcall(function() loc = m:GetSocketLocation(cached) or m:GetBoneLocation(cached, 0) end)
-      if NearBody(loc) then return loc end
+      if loc and not IsZeroVec(loc) then return loc end
     end
     local names = SK.Fallbacks[primary] or {primary}
     for _, n in ipairs(names) do
       local loc; pcall(function() loc = m:GetSocketLocation(n) or m:GetBoneLocation(n, 0) end)
-      if NearBody(loc) then
+      if loc and not IsZeroVec(loc) then
         if not c._skBone then c._skBone = {} end
         c._skBone[primary] = n
         return loc
@@ -6765,8 +7278,7 @@ do
         if L and IV(L.W) then
           if L.cachedColor ~= col then SetLineColor(L, col); L.cachedColor = col end
           local dx, dy = cx - lx, cy - ly; local len = math.sqrt(dx*dx + dy*dy)
-          local maxSeg = math.max(90, math.min(480, (SK.LastBoxH or 220) * 1.35))
-          if len > 0.5 and len <= maxSeg then
+          if len > 0.5 and len < 3000 then
             local ang = math.deg((math.atan2 and math.atan2(dy,dx)) or math.atan(dy,dx))
             L.pos.X = lx; L.pos.Y = ly - thick/2; L.size.X = len; L.size.Y = thick
             L.S:SetPosition(L.pos); L.S:SetSize(L.size)
@@ -6816,11 +7328,6 @@ do
             local k = tostring(e); seen[k] = true
             if not SK.Widgets[k] then SK.Widgets[k] = {} end
             local ent = SK.Widgets[k]; local vis = IsEnemyVisible(pc, e); local col = vis and C_VIS or C_HID
-            local hW = BoneWorld(e, "head"); local fW = BoneWorld(e, "foot_l") or BoneWorld(e, "foot_r")
-            if hW and fW then
-              local okH, _, hy = ToCanvas(pc, hW); local okF, _, fy = ToCanvas(pc, fW)
-              if okH and okF and fy > hy then SK.LastBoxH = math.max(40, math.min(500, fy - hy)) end
-            end
             local idx = 0; local scratch = {}
             for _, chain in ipairs(SK.Chains) do idx = DrawChain(pc, e, chain, ent, idx, col, SK.Thickness, scratch) end
             for i = idx + 1, #ent do if ent[i] and IV(ent[i].W) then pcall(function() ent[i].W:SetWidgetVisibility(UEnums.ESlateVisibility.Collapsed) end) end end
@@ -6839,13 +7346,7 @@ do
   local function StartTicker()
     local ok = pcall(function()
       local t = require("common.time_ticker")
-      if t and t.AddTimerLoop then
-        if not _G.__SK_TIMER_BOUND then
-          _G.__SK_TIMER_BOUND = true
-          t.AddTimerLoop(0, function() pcall(Tick) end, -1, 0.12)
-        end
-        return true
-      end
+      if t and t.AddTimerLoop then t.AddTimerLoop(0, function() pcall(Tick) end, -1, 0.12); return true end
       return false
     end)
     if not ok then pcall(function() local t = require("common.time_ticker"); if t and t.AddTimerOnce then t.AddTimerOnce(1.0, StartTicker) end end) end
@@ -7188,18 +7689,10 @@ do
 
 -- Visibility color (WallHack forces visible)
 local visColor = C_HID
-local lineColor = C_LINE_HID
-local nowVis = os.clock()
-BX._visCache = BX._visCache or {}
-local vc = BX._visCache[k]
-local isVis = vc and vc.v or false
-if (not vc or (nowVis - vc.t) >= 0.25) and camLoc then
-    isVis = TraceVisible(pc, camLoc, headWorld, e) and true or false
-    BX._visCache[k] = { v = isVis, t = nowVis }
-end
-if isVis then
+local lineColor = C_LINE_HID            -- 🔥 NEW: default red
+if camLoc and TraceVisible(pc, camLoc, headWorld, e) then
     visColor = C_VIS
-    lineColor = C_LINE_VIS
+    lineColor = C_LINE_VIS              -- 🔥 NEW: green if visible
 end
 
                                 -- Line from bottom-center to head
@@ -7312,10 +7805,7 @@ end
         local ok = pcall(function()
             local t = require("common.time_ticker")
             if t and t.AddTimerLoop then
-                if not _G.__BX_TIMER_BOUND then
-                    _G.__BX_TIMER_BOUND = true
-                    t.AddTimerLoop(0, function() pcall(TickESPBox) end, -1, 0.12)
-                end
+                t.AddTimerLoop(0, function() pcall(TickESPBox) end, -1, 0.12)
                 return true
             end
             return false
@@ -7609,9 +8099,7 @@ end
 
 function BRPlayerCharacterBase:ReceiveBeginPlay()
   BRPlayerCharacterBase.__super.ReceiveBeginPlay(self)
-  if _G._ForceXMenuReload then
-    pcall(_G._ForceXMenuReload, "ReceiveBeginPlay")
-  elseif _G._EnsureXFloatButton then
+  if _G._EnsureXFloatButton then
     pcall(_G._EnsureXFloatButton)
   end
   self:AddControlEvent(self, "MovementModeChangedDelegate", self.HandleOnMovementModeChangedNew, self)
@@ -7723,14 +8211,8 @@ end
 function BRPlayerCharacterBase:ReceiveEndPlay(EndPlayReason)
   BRPlayerCharacterBase.__super.ReceiveEndPlay(self, EndPlayReason)
   if Client then GameplayData.RemoveCharacter(self.Object) end
-  if self.Role == ENetRole.ROLE_AutonomousProxy then
-    _G.__LAST_PC_TIMER = nil
-    _G.__FLOAT_TIMER_WORLD = nil
-    _G.__LAST_X_WORLD = nil
-    _G.__X_HB_BOUND = nil
-    if _G._ResetMatchUIState then
-      pcall(_G._ResetMatchUIState, "ReceiveEndPlay")
-    end
+  if self.Role == ENetRole.ROLE_AutonomousProxy and _G._ResetMatchUIState then
+    pcall(_G._ResetMatchUIState, "ReceiveEndPlay")
   end
 end
 
@@ -9640,61 +10122,3 @@ return require("combine_class").DeclareFeature(CBRPlayerCharacterBase, {
   { SpiderSenseFootprintFeature = "GameLua.Mod.Library.GamePlay.Feature.SpiderSenseFootprintFeature" },
   { GeneralShowSpotFeature = "GameLua.Mod.BRMod.Gameplay.Feature.PlayerCharacterGeneralShowSpotFeature" }
 }, "BRPlayerCharacterBase")
-
--- ============================================================
--- FULL STABILITY HEARTBEAT: X-MENU RELOAD + ANTI-SHAKE + ZONE 3-4
--- ============================================================
-do
-    local function IsValidObj(o)
-        return o and slua and slua.isValid and slua.isValid(o)
-    end
-    local function Heartbeat()
-        pcall(function()
-            local GD = package.loaded["GameLua.GameCore.Data.GameplayData"]
-            if not GD then
-                pcall(function() GD = require("GameLua.GameCore.Data.GameplayData") end)
-            end
-            local pc = nil
-            pcall(function() pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController() end)
-            if (not IsValidObj(pc)) and GD and GD.GetPlayerController then
-                pcall(function() pc = GD.GetPlayerController() end)
-            end
-            if not IsValidObj(pc) then return end
-
-            local world = nil
-            pcall(function() world = slua.getWorld and slua.getWorld() end)
-            if world ~= nil and _G.__LAST_X_WORLD ~= world then
-                _G.__LAST_X_WORLD = world
-                if _G._ForceXMenuReload then
-                    pcall(_G._ForceXMenuReload, "heartbeat_world")
-                end
-            elseif _G._EnsureXFloatButton then
-                pcall(_G._EnsureXFloatButton)
-            end
-        end)
-    end
-    _G._XMenuHeartbeatTick = Heartbeat
-
-    local function BindHeartbeat()
-        local ok = pcall(function()
-            local t = require("common.time_ticker")
-            if t and t.AddTimerLoop then
-                if not _G.__X_HB_BOUND then
-                    _G.__X_HB_BOUND = true
-                    t.AddTimerLoop(0, function() pcall(Heartbeat) end, -1, 1.2)
-                end
-                return true
-            end
-            return false
-        end)
-        if not ok then
-            pcall(function()
-                local t = require("common.time_ticker")
-                if t and t.AddTimerOnce then
-                    t.AddTimerOnce(1.5, BindHeartbeat)
-                end
-            end)
-        end
-    end
-    BindHeartbeat()
-end
