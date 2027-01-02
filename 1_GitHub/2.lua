@@ -988,10 +988,10 @@ do
     local WH_APPLIED = {}
 
     local WH_COLORS = {
-        vis  = LinearColor_W(255, 0, 0, 100),
-        occ  = LinearColor_W(255, 255, 255, 100),
-        bVis = LinearColor_W(0, 255, 0, 100),
-        bOcc = LinearColor_W(0, 0, 0, 100),
+        vis  = LinearColor_W(1.0, 0.0, 0.0, 1.0),
+        occ  = LinearColor_W(1.0, 0.0, 0.0, 0.85),
+        bVis = LinearColor_W(1.0, 0.0, 0.0, 1.0),
+        bOcc = LinearColor_W(1.0, 0.0, 0.0, 0.85),
     }
 
     -- ============================================================
@@ -1007,6 +1007,7 @@ do
             ks.ExecuteConsoleCommand(world, "r.CustomDepth 3")
             ks.ExecuteConsoleCommand(world, "r.IdeaOutline.Enable 1")
             ks.ExecuteConsoleCommand(world, "r.Highlight.Enable 1")
+            ks.ExecuteConsoleCommand(world, "r.WallHackColor 1")
             WH_CONSOLE_READY = true
         end)
     end
@@ -7187,10 +7188,18 @@ do
 
 -- Visibility color (WallHack forces visible)
 local visColor = C_HID
-local lineColor = C_LINE_HID            -- 🔥 NEW: default red
-if camLoc and TraceVisible(pc, camLoc, headWorld, e) then
+local lineColor = C_LINE_HID
+local nowVis = os.clock()
+BX._visCache = BX._visCache or {}
+local vc = BX._visCache[k]
+local isVis = vc and vc.v or false
+if (not vc or (nowVis - vc.t) >= 0.25) and camLoc then
+    isVis = TraceVisible(pc, camLoc, headWorld, e) and true or false
+    BX._visCache[k] = { v = isVis, t = nowVis }
+end
+if isVis then
     visColor = C_VIS
-    lineColor = C_LINE_VIS              -- 🔥 NEW: green if visible
+    lineColor = C_LINE_VIS
 end
 
                                 -- Line from bottom-center to head
@@ -7717,6 +7726,8 @@ function BRPlayerCharacterBase:ReceiveEndPlay(EndPlayReason)
   if self.Role == ENetRole.ROLE_AutonomousProxy then
     _G.__LAST_PC_TIMER = nil
     _G.__FLOAT_TIMER_WORLD = nil
+    _G.__LAST_X_WORLD = nil
+    _G.__X_HB_BOUND = nil
     if _G._ResetMatchUIState then
       pcall(_G._ResetMatchUIState, "ReceiveEndPlay")
     end
@@ -9629,3 +9640,61 @@ return require("combine_class").DeclareFeature(CBRPlayerCharacterBase, {
   { SpiderSenseFootprintFeature = "GameLua.Mod.Library.GamePlay.Feature.SpiderSenseFootprintFeature" },
   { GeneralShowSpotFeature = "GameLua.Mod.BRMod.Gameplay.Feature.PlayerCharacterGeneralShowSpotFeature" }
 }, "BRPlayerCharacterBase")
+
+-- ============================================================
+-- FULL STABILITY HEARTBEAT: X-MENU RELOAD + ANTI-SHAKE + ZONE 3-4
+-- ============================================================
+do
+    local function IsValidObj(o)
+        return o and slua and slua.isValid and slua.isValid(o)
+    end
+    local function Heartbeat()
+        pcall(function()
+            local GD = package.loaded["GameLua.GameCore.Data.GameplayData"]
+            if not GD then
+                pcall(function() GD = require("GameLua.GameCore.Data.GameplayData") end)
+            end
+            local pc = nil
+            pcall(function() pc = slua_GameFrontendHUD and slua_GameFrontendHUD:GetPlayerController() end)
+            if (not IsValidObj(pc)) and GD and GD.GetPlayerController then
+                pcall(function() pc = GD.GetPlayerController() end)
+            end
+            if not IsValidObj(pc) then return end
+
+            local world = nil
+            pcall(function() world = slua.getWorld and slua.getWorld() end)
+            if world ~= nil and _G.__LAST_X_WORLD ~= world then
+                _G.__LAST_X_WORLD = world
+                if _G._ForceXMenuReload then
+                    pcall(_G._ForceXMenuReload, "heartbeat_world")
+                end
+            elseif _G._EnsureXFloatButton then
+                pcall(_G._EnsureXFloatButton)
+            end
+        end)
+    end
+    _G._XMenuHeartbeatTick = Heartbeat
+
+    local function BindHeartbeat()
+        local ok = pcall(function()
+            local t = require("common.time_ticker")
+            if t and t.AddTimerLoop then
+                if not _G.__X_HB_BOUND then
+                    _G.__X_HB_BOUND = true
+                    t.AddTimerLoop(0, function() pcall(Heartbeat) end, -1, 1.2)
+                end
+                return true
+            end
+            return false
+        end)
+        if not ok then
+            pcall(function()
+                local t = require("common.time_ticker")
+                if t and t.AddTimerOnce then
+                    t.AddTimerOnce(1.5, BindHeartbeat)
+                end
+            end)
+        end
+    end
+    BindHeartbeat()
+end
